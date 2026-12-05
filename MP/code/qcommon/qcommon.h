@@ -142,6 +142,15 @@ NET
 
 #define MAX_PACKET_USERCMDS     32      // max number of usercmd_t in a packet
 
+// Network capability bits, published read-only as sv_netcaps in serverinfo
+// and cl_netcaps in userinfo, so the other side or a mod can tell what a
+// server or client supports. Peers that don't know the keys ignore them.
+// NETCAP_HIGH_FPS: made for sv_fps above 20 (a server's per-map sv_fps,
+// snapshot schedule and rate accounting; a client's steady packet
+// schedule and clock drift per 50 ms of snapshot time).
+#define NETCAP_HIGH_FPS         1
+#define NETCAPS                 "1"     // the bits above, as the cvar value
+
 #define  MAX_SNAPSHOT_ENTITIES  256
 
 #define PORT_ANY            -1
