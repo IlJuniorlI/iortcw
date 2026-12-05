@@ -1826,8 +1826,13 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 		oldcmd = cmd;
 	}
 
-	// save time for ping calculation
-	cl->frames[ cl->messageAcknowledge & PACKET_MASK ].messageAcked = svs.time;
+	// save time for ping calculation: the first time the message is
+	// acknowledged. The client acknowledges its newest snapshot in every
+	// packet until the next one arrives; a later time would add the wait
+	// for that next snapshot, up to the whole snapshot interval.
+	if ( cl->frames[ cl->messageAcknowledge & PACKET_MASK ].messageAcked == -1 ) {
+		cl->frames[ cl->messageAcknowledge & PACKET_MASK ].messageAcked = svs.time;
+	}
 
 	// TTimo
 	// catch the no-cp-yet situation before SV_ClientEnterWorld
