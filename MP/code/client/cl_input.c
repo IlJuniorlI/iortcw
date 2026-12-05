@@ -759,17 +759,17 @@ Packets are due every 1000 / cl_maxpackets ms on a fixed schedule, kept
 exact by counting the part of a millisecond left over. A send that comes
 within one interval of its due time keeps the schedule, so a frame that
 comes a little late doesn't push every later send back; one further
-behind than that starts the schedule again from now, so there is never
-a burst to catch up.
+behind than that, or an early send, starts the schedule again from now,
+so there is never a burst to catch up.
 =================
 */
-static void CL_ScheduleNextPacket( void ) {
+static void CL_ScheduleNextPacket( qboolean restart ) {
 	int maxPackets = cl_maxpackets->integer;
 	int late = cls.realtime - clc.nextPacketTime;
 
 	// late * maxPackets - remainder is how far behind, in 1/maxPackets ms;
 	// late is checked alone first so that a long stall can't overflow it
-	if ( late > 1000 || late * maxPackets - clc.nextPacketRemainder > 1000 ) {
+	if ( restart || late > 1000 || late * maxPackets - clc.nextPacketRemainder > 1000 ) {
 		clc.nextPacketTime = cls.realtime;
 		clc.nextPacketRemainder = 0;
 	}
@@ -777,6 +777,17 @@ static void CL_ScheduleNextPacket( void ) {
 	clc.nextPacketRemainder += 1000;
 	clc.nextPacketTime += clc.nextPacketRemainder / maxPackets;
 	clc.nextPacketRemainder %= maxPackets;
+}
+
+/*
+=================
+CL_NewCommandCount
+
+The commands created since the last packet sent
+=================
+*/
+static int CL_NewCommandCount( void ) {
+	return cl.cmdNumber - cl.outPackets[ ( clc.netchan.outgoingSequence - 1 ) & PACKET_MASK ].p_cmdNumber;
 }
 
 /*
@@ -827,6 +838,15 @@ qboolean CL_ReadyToSendPacket( void ) {
 	} else if ( cl_maxpackets->integer > 125 ) {
 		Cvar_Set( "cl_maxpackets", "125" );
 	}
+	// A packet carries at most MAX_PACKET_USERCMDS commands, and servers
+	// reject more, so send as soon as that many new ones are waiting,
+	// however early: above 800 fps at cl_maxpackets 25, the oldest would
+	// otherwise be lost. The schedule starts again from this send.
+	if ( CL_NewCommandCount() >= MAX_PACKET_USERCMDS ) {
+		CL_ScheduleNextPacket( qtrue );
+		return qtrue;
+	}
+
 	// keep to the schedule rather than to the time since the last send,
 	// so a send that came a frame late doesn't delay the next one too
 	if ( cls.realtime < clc.nextPacketTime ) {
@@ -834,7 +854,7 @@ qboolean CL_ReadyToSendPacket( void ) {
 		return qfalse;
 	}
 
-	CL_ScheduleNextPacket();
+	CL_ScheduleNextPacket( qfalse );
 	return qtrue;
 }
 
@@ -910,8 +930,14 @@ void CL_WritePacket( void ) {
 	oldPacketNum = ( clc.netchan.outgoingSequence - 1 - cl_packetdup->integer ) & PACKET_MASK;
 	count = cl.cmdNumber - cl.outPackets[ oldPacketNum ].p_cmdNumber;
 	if ( count > MAX_PACKET_USERCMDS ) {
+		// Keep the newest commands. CL_ReadyToSendPacket sends before more
+		// than MAX_PACKET_USERCMDS new ones build up, so this only drops
+		// repeats from earlier packets: cl_packetdup at high frame rates
+		// (cl_packetdup 1 above 480 fps at cl_maxpackets 30)
+		if ( CL_NewCommandCount() > MAX_PACKET_USERCMDS ) {
+			Com_DPrintf( "MAX_PACKET_USERCMDS: dropped new commands\n" );
+		}
 		count = MAX_PACKET_USERCMDS;
-		Com_Printf( "MAX_PACKET_USERCMDS\n" );
 	}
 
 #ifdef USE_VOIP
