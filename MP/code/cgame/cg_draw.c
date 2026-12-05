@@ -1104,6 +1104,10 @@ LAGOMETER
 
 #define LAG_SAMPLES     128
 
+// Snapshot time per column of the snapshot graph: one snapshot at 20
+// snapshots/s, so a column stands for the same time at any snapshot rate.
+#define LAG_SNAPSHOT_MSEC   50
+
 
 typedef struct {
 	int frameSamples[LAG_SAMPLES];
@@ -1111,6 +1115,9 @@ typedef struct {
 	int snapshotFlags[LAG_SAMPLES];
 	int snapshotSamples[LAG_SAMPLES];
 	int snapshotCount;
+	int snapshotColumn;         // server time / LAG_SNAPSHOT_MSEC of the newest column
+	int snapshotTime;           // server time of the newest snapshot
+	int droppedSnapshots;       // dropped since then, added with the next one
 } lagometer_t;
 
 lagometer_t lagometer;
@@ -1132,6 +1139,42 @@ void CG_AddLagometerFrameInfo( void ) {
 
 /*
 ==============
+CG_AddLagometerSample
+
+Adds a snapshot's ping, or -1 for a dropped one, to the column for its
+server time. Samples in the same column merge and the worst one shows:
+a drop over any ping, the highest ping, and rate delay if any had it.
+==============
+*/
+static void CG_AddLagometerSample( int serverTime, int ping, int snapFlags ) {
+	int column = serverTime / LAG_SNAPSHOT_MSEC;
+	int i;
+
+	if ( lagometer.snapshotCount && column == lagometer.snapshotColumn ) {
+		i = ( lagometer.snapshotCount - 1 ) & ( LAG_SAMPLES - 1 );
+		if ( lagometer.snapshotSamples[i] < 0 ) {
+			return;
+		}
+		if ( ping < 0 ) {
+			lagometer.snapshotSamples[i] = -1;
+			return;
+		}
+		if ( ping > lagometer.snapshotSamples[i] ) {
+			lagometer.snapshotSamples[i] = ping;
+		}
+		lagometer.snapshotFlags[i] |= snapFlags;
+		return;
+	}
+
+	i = lagometer.snapshotCount & ( LAG_SAMPLES - 1 );
+	lagometer.snapshotSamples[i] = ping;
+	lagometer.snapshotFlags[i] = snapFlags;
+	lagometer.snapshotColumn = column;
+	lagometer.snapshotCount++;
+}
+
+/*
+==============
 CG_AddLagometerSnapshotInfo
 
 Each time a snapshot is received, log its ping time and
@@ -1141,17 +1184,27 @@ Pass NULL for a dropped packet.
 ==============
 */
 void CG_AddLagometerSnapshotInfo( snapshot_t *snap ) {
-	// dropped packet
+	int i, step;
+
+	// dropped packet: its time isn't known until the next snapshot
 	if ( !snap ) {
-		lagometer.snapshotSamples[ lagometer.snapshotCount & ( LAG_SAMPLES - 1 ) ] = -1;
-		lagometer.snapshotCount++;
+		lagometer.droppedSnapshots++;
 		return;
 	}
 
+	// spread the dropped ones evenly between the last snapshot and this
+	// one; at 20 snapshots/s each gets a column of its own
+	if ( lagometer.droppedSnapshots ) {
+		step = ( snap->serverTime - lagometer.snapshotTime ) / ( lagometer.droppedSnapshots + 1 );
+		for ( i = 1 ; i <= lagometer.droppedSnapshots ; i++ ) {
+			CG_AddLagometerSample( lagometer.snapshotTime + step * i, -1, 0 );
+		}
+		lagometer.droppedSnapshots = 0;
+	}
+
 	// add this snapshot's info
-	lagometer.snapshotSamples[ lagometer.snapshotCount & ( LAG_SAMPLES - 1 ) ] = snap->ping;
-	lagometer.snapshotFlags[ lagometer.snapshotCount & ( LAG_SAMPLES - 1 ) ] = snap->snapFlags;
-	lagometer.snapshotCount++;
+	CG_AddLagometerSample( snap->serverTime, snap->ping, snap->snapFlags );
+	lagometer.snapshotTime = snap->serverTime;
 }
 
 /*
