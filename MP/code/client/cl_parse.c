@@ -679,6 +679,8 @@ void CL_ParseGamestate( msg_t *msg ) {
 		// packet waits until the clock passes the last one's time
 		clc.lastPacketSentTime = -9999;
 		clc.lastPacketTime = cls.realtime;
+		clc.nextPacketTime = 0;
+		clc.nextPacketRemainder = 0;
 	}
 
 	// This used to call CL_StartHunkUsers, but now we enter the download state before loading the
