@@ -762,9 +762,12 @@ static void SV_WriteVoipToClient(client_t *cl, msg_t *msg)
 SV_SendMessageToClient
 
 Called by SV_SendClientSnapshot and SV_SendClientGameState
+
+waited: the rate or a full send queue held this message back (see
+SV_RateSent)
 =======================
 */
-void SV_SendMessageToClient(msg_t *msg, client_t *client)
+void SV_SendMessageToClient(msg_t *msg, client_t *client, qboolean waited)
 {
 
 	// record information about the message
@@ -773,7 +776,7 @@ void SV_SendMessageToClient(msg_t *msg, client_t *client)
 	client->frames[client->netchan.outgoingSequence & PACKET_MASK].messageAcked = -1;
 
 	// send the datagram
-	SV_Netchan_Transmit(client, msg);
+	SV_Netchan_Transmit(client, msg, waited);
 }
 
 
@@ -822,7 +825,7 @@ void SV_SendClientSnapshot( client_t *client ) {
 		MSG_Clear( &msg );
 	}
 
-	SV_SendMessageToClient( &msg, client );
+	SV_SendMessageToClient( &msg, client, client->rateDelayed );
 
 	sv.bpsTotalBytes += msg.cursize;            // NERVE - SMF - net debugging
 	sv.ubpsTotalBytes += msg.uncompsize / 8;    // NERVE - SMF - net debugging
