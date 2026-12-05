@@ -998,8 +998,10 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
 		}
 
 		// set the timer so that the other client can't cancel
-		// out the movement immediately
-		if ( !targ->client->ps.pm_time ) {
+		// out the movement immediately. It also turns off ground
+		// friction, so only set it when the hit really pushes: flames
+		// and the knife hit with no direction, and g_knockback can be 0
+		if ( !targ->client->ps.pm_time && ( kvel[0] || kvel[1] || kvel[2] ) ) {
 			int t;
 
 			t = knockback * 2;
