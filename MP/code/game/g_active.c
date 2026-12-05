@@ -216,9 +216,13 @@ void P_WorldEffects( gentity_t *ent ) {
 
 			ent->client->lastBurnTime = level.time;
 			if ( ( ent->s.onFireEnd > level.time ) && ( ent->health > 0 ) ) {
-				gentity_t *attacker;
-				attacker = g_entities + ent->flameBurnEnt;
-				G_Damage( ent, attacker->parent, attacker->parent, NULL, NULL, 5, DAMAGE_NO_KNOCKBACK, MOD_FLAMETHROWER ); // JPW NERVE was 7
+				gentity_t *attacker = NULL;
+
+				// flameBurnEnt is the player whose flame set us alight
+				if ( ent->flameBurnEnt != ENTITYNUM_WORLD && g_entities[ent->flameBurnEnt].inuse ) {
+					attacker = g_entities + ent->flameBurnEnt;
+				}
+				G_Damage( ent, attacker, attacker, NULL, NULL, 5, DAMAGE_NO_KNOCKBACK, MOD_FLAMETHROWER ); // JPW NERVE was 7
 			}
 		}
 	}

@@ -366,7 +366,7 @@ struct gentity_s {
 
 	qboolean nopickup;
 
-	int flameQuota, flameQuotaTime, flameBurnEnt;
+	int flameQuota, flameQuotaTime, flameBurnEnt;   // flameBurnEnt: who set us alight, for afterburn
 
 	int count2;
 
