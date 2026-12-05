@@ -753,6 +753,34 @@ void CL_CreateNewCommands( void ) {
 
 /*
 =================
+CL_ScheduleNextPacket
+
+Packets are due every 1000 / cl_maxpackets ms on a fixed schedule, kept
+exact by counting the part of a millisecond left over. A send that comes
+within one interval of its due time keeps the schedule, so a frame that
+comes a little late doesn't push every later send back; one further
+behind than that starts the schedule again from now, so there is never
+a burst to catch up.
+=================
+*/
+static void CL_ScheduleNextPacket( void ) {
+	int maxPackets = cl_maxpackets->integer;
+	int late = cls.realtime - clc.nextPacketTime;
+
+	// late * maxPackets - remainder is how far behind, in 1/maxPackets ms;
+	// late is checked alone first so that a long stall can't overflow it
+	if ( late > 1000 || late * maxPackets - clc.nextPacketRemainder > 1000 ) {
+		clc.nextPacketTime = cls.realtime;
+		clc.nextPacketRemainder = 0;
+	}
+
+	clc.nextPacketRemainder += 1000;
+	clc.nextPacketTime += clc.nextPacketRemainder / maxPackets;
+	clc.nextPacketRemainder %= maxPackets;
+}
+
+/*
+=================
 CL_ReadyToSendPacket
 
 Returns qfalse if we are over the maxpackets limit
@@ -763,9 +791,6 @@ getting more delta compression will reduce total bandwidth.
 =================
 */
 qboolean CL_ReadyToSendPacket( void ) {
-	int oldPacketNum;
-	int delta;
-
 	// don't send anything if playing back a demo
 	if ( clc.demoplaying || clc.state == CA_CINEMATIC ) {
 		return qfalse;
@@ -802,13 +827,14 @@ qboolean CL_ReadyToSendPacket( void ) {
 	} else if ( cl_maxpackets->integer > 125 ) {
 		Cvar_Set( "cl_maxpackets", "125" );
 	}
-	oldPacketNum = ( clc.netchan.outgoingSequence - 1 ) & PACKET_MASK;
-	delta = cls.realtime -  cl.outPackets[ oldPacketNum ].p_realtime;
-	if ( delta < 1000 / cl_maxpackets->integer ) {
+	// keep to the schedule rather than to the time since the last send,
+	// so a send that came a frame late doesn't delay the next one too
+	if ( cls.realtime < clc.nextPacketTime ) {
 		// the accumulated commands will go out in the next packet
 		return qfalse;
 	}
 
+	CL_ScheduleNextPacket();
 	return qtrue;
 }
 

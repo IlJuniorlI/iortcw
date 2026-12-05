@@ -194,6 +194,10 @@ typedef struct {
 	int clientNum;
 	int lastPacketSentTime;                 // for retransmits during connection
 	int lastPacketTime;                     // for timeouts
+	// cl_maxpackets: the next packet is due at cls.realtime nextPacketTime
+	// plus nextPacketRemainder / cl_maxpackets ms
+	int nextPacketTime;
+	int nextPacketRemainder;
 
 	char		servername[MAX_OSPATH];		// name of server from original connect (used by reconnect)
 	netadr_t serverAddress;
