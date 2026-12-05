@@ -184,7 +184,8 @@ void SP_trigger_multiple( gentity_t *ent ) {
 	G_SpawnFloat( "random", "0", &ent->random );
 
 	if ( ent->random >= ent->wait && ent->wait >= 0 ) {
-		ent->random = ent->wait - FRAMETIME;
+		// wait and random are seconds, FRAMETIME is ms
+		ent->random = ent->wait - FRAMETIME * 0.001f;
 		G_Printf( "trigger_multiple has random >= wait\n" );
 	}
 
@@ -607,7 +608,8 @@ void SP_func_timer( gentity_t *self ) {
 	self->think = func_timer_think;
 
 	if ( self->random >= self->wait ) {
-		self->random = self->wait - FRAMETIME;
+		// wait and random are seconds, FRAMETIME is ms
+		self->random = self->wait - FRAMETIME * 0.001f;
 		G_Printf( "func_timer at %s has random >= wait\n", vtos( self->s.origin ) );
 	}
 
