@@ -4013,7 +4013,9 @@ void CL_Init( void ) {
 	cl_pitchspeed = Cvar_Get( "cl_pitchspeed", "140", CVAR_ARCHIVE );
 	cl_anglespeedkey = Cvar_Get( "cl_anglespeedkey", "1.5", 0 );
 
-	cl_maxpackets = Cvar_Get( "cl_maxpackets", "38", CVAR_ARCHIVE );
+	// cl_maxpackets, and rate and snaps in the userinfo below, suit servers
+	// up to sv_fps 125; a server sends no more than sv_fps snapshots/s
+	cl_maxpackets = Cvar_Get( "cl_maxpackets", "125", CVAR_ARCHIVE );
 	cl_packetdup = Cvar_Get( "cl_packetdup", "1", CVAR_ARCHIVE );
 
 	cl_showPing = Cvar_Get( "cl_showPing", "0", CVAR_ARCHIVE );
@@ -4122,8 +4124,8 @@ void CL_Init( void ) {
 
 	// userinfo
 	Cvar_Get( "name", "WolfPlayer", CVAR_USERINFO | CVAR_ARCHIVE );
-	cl_rate = Cvar_Get( "rate", "25000", CVAR_USERINFO | CVAR_ARCHIVE );     // NERVE - SMF - changed from 3000
-	Cvar_Get( "snaps", "20", CVAR_USERINFO | CVAR_ARCHIVE );
+	cl_rate = Cvar_Get( "rate", "90000", CVAR_USERINFO | CVAR_ARCHIVE );
+	Cvar_Get( "snaps", "125", CVAR_USERINFO | CVAR_ARCHIVE );
 	Cvar_Get( "cl_netcaps", NETCAPS, CVAR_USERINFO | CVAR_ROM );
 	Cvar_Get( "model", "multi", CVAR_USERINFO | CVAR_ARCHIVE );
 	Cvar_Get( "head", "default", CVAR_USERINFO | CVAR_ARCHIVE );
