@@ -118,7 +118,8 @@ typedef struct {
 	int serverTimeDelta;            // cl.serverTime = cls.realtime + cl.serverTimeDelta
 									// this value changes as net lag varies
 	qboolean extrapolatedSnapshot;      // set if any cgame frame has been forced to extrapolate
-	// cleared when CL_AdjustTimeDelta looks at it
+	// cleared when CL_AdjustTimeDelta's slow drift looks at it
+	int nextTimeDrift;              // snapshot server time from which the next slow drift may run
 	qboolean newSnapshots;          // set on parse of any valid packet
 
 	gameState_t gameState;          // configstrings

@@ -1096,6 +1096,32 @@ void CL_CGameRendering( stereoFrame_t stereo ) {
 }
 
 
+#define TIME_DRIFT_MSEC 50
+
+/*
+=================
+CL_TimeDriftDue
+
+Whether the slow drift may run for this snapshot, and if so when it
+may next run. Like the packet schedule, it keeps a fixed step while it
+runs within one step of its time, so a step never gets lost to snapshot
+spacing that doesn't divide it (16 ms at sv_fps 60), and starts over
+after a longer gap.
+=================
+*/
+static qboolean CL_TimeDriftDue( void ) {
+	int late = cl.snap.serverTime - cl.nextTimeDrift;
+
+	if ( late < 0 ) {
+		return qfalse;
+	}
+	if ( late > TIME_DRIFT_MSEC ) {
+		cl.nextTimeDrift = cl.snap.serverTime;
+	}
+	cl.nextTimeDrift += TIME_DRIFT_MSEC;
+	return qtrue;
+}
+
 /*
 =================
 CL_AdjustTimeDelta
@@ -1113,6 +1139,13 @@ Adjustments are only made when a new snapshot arrives with a rational
 latency, which keeps the adjustment process framerate independent and
 prevents massive overadjustment during times of significant packet loss
 or bursted delayed packets.
+
+The slow drift runs once per TIME_DRIFT_MSEC step of snapshot time
+(CL_TimeDriftDue), which is every snapshot at 20 snapshots/s; a step
+that came late can be followed by the next one a snapshot later. Above
+20 snapshots/s, drifting on every snapshot would speed the clock up or
+slow it down several times as often, and interpolated motion would
+change speed with it.
 =================
 */
 
@@ -1136,6 +1169,7 @@ void CL_AdjustTimeDelta( void ) {
 		cl.serverTimeDelta = newDelta;
 		cl.oldServerTime = cl.snap.serverTime;  // FIXME: is this a problem for cgame?
 		cl.serverTime = cl.snap.serverTime;
+		cl.nextTimeDrift = cl.snap.serverTime + TIME_DRIFT_MSEC;
 		if ( cl_showTimeDelta->integer ) {
 			Com_Printf( "<RESET> " );
 		}
@@ -1145,7 +1179,7 @@ void CL_AdjustTimeDelta( void ) {
 			Com_Printf( "<FAST> " );
 		}
 		cl.serverTimeDelta = ( cl.serverTimeDelta + newDelta ) >> 1;
-	} else {
+	} else if ( CL_TimeDriftDue() ) {
 		// slow drift adjust, only move 1 or 2 msec
 
 		// if any of the frames between this and the previous snapshot
@@ -1183,6 +1217,7 @@ void CL_FirstSnapshot( void ) {
 	// set the timedelta so we are exactly on this first frame
 	cl.serverTimeDelta = cl.snap.serverTime - cls.realtime;
 	cl.oldServerTime = cl.snap.serverTime;
+	cl.nextTimeDrift = cl.snap.serverTime + TIME_DRIFT_MSEC;
 
 	clc.timeDemoBaseTime = cl.snap.serverTime;
 
