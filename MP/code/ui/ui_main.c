@@ -4375,7 +4375,12 @@ static void UI_Update( const char *name ) {
 		trap_Cvar_Set( "name", UI_Cvar_VariableString( "ui_Name" ) );
 	} else if ( Q_stricmp( name, "ui_setRate" ) == 0 ) {
 		float rate = trap_Cvar_VariableValue( "rate" );
-		if ( rate >= 5000 ) {
+		if ( rate >= 25000 ) {
+			// broadband: enough for a packet every 8 ms, which servers
+			// above sv_fps 20 can use
+			trap_Cvar_Set( "cl_maxpackets", "125" );
+			trap_Cvar_Set( "cl_packetdup", "1" );
+		} else if ( rate >= 5000 ) {
 			trap_Cvar_Set( "cl_maxpackets", "30" );
 			trap_Cvar_Set( "cl_packetdup", "1" );
 		} else if ( rate >= 4000 ) {
