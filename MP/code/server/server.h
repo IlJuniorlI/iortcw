@@ -190,7 +190,10 @@ typedef struct client_s {
 	int lastPacketTime;                 // svs.time when packet was last received
 	int lastConnectTime;                // svs.time when connection started
 	int lastSnapshotTime;			// svs.time of last sent snapshot
-	qboolean rateDelayed;               // true if nextSnapshotTime was set based on rate instead of snapshotMsec
+	qboolean rateDelayed;               // the snapshot due was held back by the rate or a full send queue
+	int rateStart;                      // Sys_Milliseconds() the last packet's time on the line counts from
+	int rateUnits;                      // its bytes * 1000 (plus a carried fraction of a ms), to divide by the rate
+	qboolean rateCredited;              // rateStart is when the line was free, not the send (SV_RateSent)
 	int timeoutCount;                   // must timeout a few frames in a row so debugging doesn't break
 	clientSnapshot_t frames[PACKET_BACKUP];     // updates can be delta'd from here
 	int ping;
@@ -406,6 +409,7 @@ void SV_RemoveOperatorCommands( void );
 void SV_MasterShutdown( void );
 
 int SV_RateMsec(client_t *client);
+void SV_PacketSent( client_t *client, qboolean waited );
 
 //
 // sv_init.c
@@ -458,7 +462,7 @@ void SV_Heartbeat_f( void );
 void SV_AddServerCommand( client_t *client, const char *cmd );
 void SV_UpdateServerCommandsToClient( client_t *client, msg_t *msg );
 void SV_WriteFrameToClient( client_t *client, msg_t *msg );
-void SV_SendMessageToClient( msg_t *msg, client_t *client );
+void SV_SendMessageToClient( msg_t *msg, client_t *client, qboolean waited );
 void SV_SendClientMessages( void );
 void SV_SendClientSnapshot( client_t *client );
 
@@ -561,7 +565,7 @@ void SV_ClipToEntity( trace_t *trace, const vec3_t start, const vec3_t mins, con
 //
 // sv_net_chan.c
 //
-void SV_Netchan_Transmit( client_t *client, msg_t *msg );
+void SV_Netchan_Transmit( client_t *client, msg_t *msg, qboolean waited );
 int SV_Netchan_TransmitNextFragment( client_t *client );
 qboolean SV_Netchan_Process( client_t *client, msg_t *msg );
 

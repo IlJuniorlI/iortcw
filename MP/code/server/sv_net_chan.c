@@ -175,6 +175,7 @@ void SV_Netchan_TransmitNextInQueue(client_t *client)
 #endif
 
 	Netchan_Transmit(&client->netchan, netbuf->msg.cursize, netbuf->msg.data);
+	SV_PacketSent(client, qfalse);
 
 	// pop from queue
 	client->netchan_start_queue = netbuf->next;
@@ -203,6 +204,7 @@ int SV_Netchan_TransmitNextFragment(client_t *client)
 	if(client->netchan.unsentFragments)
 	{
 		Netchan_TransmitNextFragment(&client->netchan);
+		SV_PacketSent(client, qfalse);
 		return SV_RateMsec(client);
 	}
 	else if(client->netchan_start_queue)
@@ -223,9 +225,12 @@ show_bug.cgi?id=462
 if there are some unsent fragments (which may happen if the snapshots
 and the gamestate are fragmenting, and collide on send for instance)
 then buffer them and make sure they get sent in correct order
+
+waited: the rate or a full send queue held this message back (see
+SV_RateSent)
 ================
 */
-void SV_Netchan_Transmit( client_t *client, msg_t *msg)
+void SV_Netchan_Transmit( client_t *client, msg_t *msg, qboolean waited )
 {
 	MSG_WriteByte( msg, svc_EOF );
 
@@ -255,6 +260,7 @@ void SV_Netchan_Transmit( client_t *client, msg_t *msg)
 			SV_Netchan_Encode(client, msg, client->lastClientCommandString);
 #endif
 		Netchan_Transmit( &client->netchan, msg->cursize, msg->data );
+		SV_PacketSent( client, waited );
 	}
 }
 

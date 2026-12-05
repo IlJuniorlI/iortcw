@@ -795,7 +795,7 @@ static void SV_SendClientGameState( client_t *client ) {
 	MSG_WriteLong( &msg, sv.checksumFeed );
 
 	// deliver this to the client
-	SV_SendMessageToClient( &msg, client );
+	SV_SendMessageToClient( &msg, client, qfalse );
 }
 
 
@@ -1240,7 +1240,7 @@ int SV_SendDownloadMessages(void)
 			if(retval)
 			{
 				MSG_WriteByte(&msg, svc_EOF);
-				SV_Netchan_Transmit(cl, &msg);
+				SV_Netchan_Transmit(cl, &msg, qfalse);
 				numDLs += retval;
 			}
 		}
