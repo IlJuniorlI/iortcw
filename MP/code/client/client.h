@@ -198,6 +198,7 @@ typedef struct {
 	// plus nextPacketRemainder / cl_maxpackets ms
 	int nextPacketTime;
 	int nextPacketRemainder;
+	int fpsHintShown;                       // server sv_fps the settings were last checked for
 
 	char		servername[MAX_OSPATH];		// name of server from original connect (used by reconnect)
 	netadr_t serverAddress;

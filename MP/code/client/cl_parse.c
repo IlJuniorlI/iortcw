@@ -566,6 +566,76 @@ void CL_SystemInfoChanged( void ) {
 	cl_connectedToPureServer = Cvar_VariableValue( "sv_pure" );
 }
 
+#define FPS_HINT_SIZE 128
+
+/*
+==================
+CL_AddFpsHint
+
+Add a setting to the sv_fps hint: its name and the value to set to "set",
+its current value to "now", both FPS_HINT_SIZE buffers
+==================
+*/
+static void CL_AddFpsHint( char *set, char *now, const char *name, int value, int want )
+{
+	Q_strcat( set, FPS_HINT_SIZE, va( "%s%s %i", *set ? ", " : "", name, want ) );
+	Q_strcat( now, FPS_HINT_SIZE, va( "%s%i", *now ? ", " : "", value ) );
+}
+
+/*
+==================
+CL_FpsHint
+
+A server that publishes sv_fps in its serverinfo may tick faster than
+the player's settings let them see or send. Say so, with the values that
+would match, when a gamestate's sv_fps differs from the last one on this
+connection; nothing is changed.
+==================
+*/
+static void CL_FpsHint( const char *serverInfo )
+{
+	char set[FPS_HINT_SIZE], now[FPS_HINT_SIZE];
+	int svFps, value;
+	qboolean restart = qfalse;
+
+	svFps = atoi( Info_ValueForKey( serverInfo, "sv_fps" ) );
+	if ( svFps <= 0 || svFps == clc.fpsHintShown || clc.demoplaying ||
+		clc.netchan.remoteAddress.type == NA_LOOPBACK ) {
+		return;
+	}
+	clc.fpsHintShown = svFps;
+	if ( svFps > 125 ) {
+		svFps = 125;    // the most cl_maxpackets allows (CL_ReadyToSendPacket)
+	}
+
+	set[0] = now[0] = '\0';
+
+	// LAN clients send every frame unless cl_lanForcePackets is off
+	value = cl_maxpackets->integer;
+	if ( value < svFps && !( cl_lanForcePackets->integer &&
+		Sys_IsLANAddress( clc.netchan.remoteAddress ) ) ) {
+		CL_AddFpsHint( set, now, "cl_maxpackets", value, svFps );
+	}
+
+	value = Cvar_VariableIntegerValue( "snaps" );
+	if ( value < svFps ) {
+		CL_AddFpsHint( set, now, "snaps", value, svFps );
+	}
+
+	// 0 is no limit. com_maxfps is CVAR_LATCH: a new value only applies
+	// when the game restarts
+	value = Cvar_VariableIntegerValue( "com_maxfps" );
+	if ( value > 0 && value < svFps ) {
+		CL_AddFpsHint( set, now, "com_maxfps", value, svFps );
+		restart = qtrue;
+	}
+
+	if ( set[0] ) {
+		Com_Printf( "This server runs at sv_fps %i. To see and send every update, set %s (now %s)%s.\n",
+			svFps, set, now, restart ? "; com_maxfps applies after a restart" : "" );
+	}
+}
+
 /*
 ==================
 CL_ParseServerInfo
@@ -682,6 +752,9 @@ void CL_ParseGamestate( msg_t *msg ) {
 		clc.nextPacketTime = 0;
 		clc.nextPacketRemainder = 0;
 	}
+
+	// after the restart, which runs the config of a new game dir
+	CL_FpsHint( cl.gameState.stringData + cl.gameState.stringOffsets[ CS_SERVERINFO ] );
 
 	// This used to call CL_StartHunkUsers, but now we enter the download state before loading the
 	// cgame
