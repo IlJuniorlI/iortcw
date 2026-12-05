@@ -93,19 +93,21 @@ static void G_AdjustSingleClientPosition( gentity_t* ent, int time ) {
 		i = ( ( i > 0 ) ? ( i ) : ( MAX_CLIENT_MARKERS ) ) - 1;
 	} while ( i != ent->client->topMarker );
 
-	if ( i == j ) { // oops, no valid stored markers
-		return;
-	}
-
 	// OSP - I don't trust this caching, as the "warped" player's position updates potentially
 	//       wont be counted after his think until the next server frame, which will result
 	//       in a bad backupMarker
 //	if( ent->client->backupMarker.time != level.time ) {
 //		ent->client->backupMarker.time = level.time;
+	// save the real position even when there is nothing to rewind:
+	// G_ReAdjustSingleClientPosition restores every active client
 	VectorCopy( ent->r.currentOrigin,    ent->client->backupMarker.origin );
 	VectorCopy( ent->r.mins,             ent->client->backupMarker.mins );
 	VectorCopy( ent->r.maxs,             ent->client->backupMarker.maxs );
 //	}
+
+	if ( i == j ) { // the newest marker is not after time: nothing to rewind
+		return;
+	}
 
 	if ( i != ent->client->topMarker ) {
 		float frac = ( (float)( ent->client->clientMarkers[j].time - time ) ) / ( ent->client->clientMarkers[j].time - ent->client->clientMarkers[i].time );
