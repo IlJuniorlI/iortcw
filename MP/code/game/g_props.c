@@ -36,7 +36,6 @@ int snd_metalbreak;
 int snd_ceramicbreak;
 int snd_chaircreak;
 int snd_chairthrow;
-int snd_chairhitground;
 
 // JOSEPH 1-28-00
 void DropToFloorG( gentity_t *ent ) {
@@ -888,71 +887,35 @@ void Just_Got_Thrown( gentity_t *self ) {
 	float len = 0;
 	vec3_t vec;
 
+	// MP has no thrown chairs: a chair gets here when it loses the ground
+	// (Props_Chair_Think), so it hurts no one and is never caught
 	if ( self->s.groundEntityNum == -1 ) {
 		self->nextthink = level.time + FRAMETIME;
-
-		if ( self->enemy ) {
-			gentity_t *player;
-
-			player = AICast_FindEntityForName( "player" );
-
-			if ( player && player != self->enemy ) {
-				G_Damage( self->enemy, self, self, NULL, NULL, 5, 0, MOD_CRUSH );
-
-				self->die = Props_Chair_Die;
-
-				self->die( self, self, NULL, 10, 0 );
-			}
-		}
-
 		return;
 	} else
 	{
 		// RF, alert AI of sound event
 		AICast_AudibleEvent( self->s.number, self->r.currentOrigin, 384 );
 
-		G_AddEvent( self, EV_GENERAL_SOUND, snd_chairhitground );
+		// only some chairs register the thud at spawn (precached there)
+		G_AddEvent( self, EV_GENERAL_SOUND, G_SoundIndex( "sound/props/chair/chairthud.wav" ) );
 		VectorSubtract( self->r.currentOrigin, self->s.origin2, vec );
 		len = VectorLength( vec );
 
 		{
 			trace_t trace;
 			vec3_t end;
-			gentity_t   *traceEnt;
-			gentity_t   *player;
 
 			VectorCopy( self->r.currentOrigin, end );
 			end[2] += 1;
 
-			trap_Trace( &trace, self->r.currentOrigin, self->r.mins, self->r.maxs, end, self->s.number, MASK_SHOT );
-
-			traceEnt = &g_entities[ trace.entityNum ];
-
+			// landed inside a player or corpse (they are not in a falling
+			// chair's clipmask): break. Only bodies: G_BounceItem snaps
+			// the landed origin, which can leave the chair touching a
+			// wall, and a box touching a brush starts solid
+			trap_Trace( &trace, self->r.currentOrigin, self->r.mins, self->r.maxs, end, self->s.number, CONTENTS_BODY | CONTENTS_CORPSE );
 			if ( trace.startsolid ) {
-				player = AICast_FindEntityForName( "player" );
-
-				if ( traceEnt == player && traceEnt->health >= 0 ) {
-					// pick the chair back up
-					self->active = qtrue;
-					self->r.ownerNum = player->s.number;
-					player->active = qtrue;
-					player->melee = self;
-					self->nextthink = level.time + 50;
-
-					self->think = Props_Chair_Think;
-					self->touch = 0;
-					self->die = Props_Chair_Die;
-					self->s.eType = ET_MOVER;
-					self->s.dmgFlags = HINT_CHAIR;  // so client knows what kind of mover it is for cursorhints
-
-					player->client->ps.eFlags |= EF_MELEE_ACTIVE;
-
-					trap_LinkEntity( self );
-
-					return;
-				} else {
-					len = 9999;
-				}
+				len = 9999;
 			}
 		}
 
@@ -962,11 +925,14 @@ void Just_Got_Thrown( gentity_t *self ) {
 	self->touch = Props_Chair_Touch;
 	self->die = Props_Chair_Die;
 	self->s.eType = ET_MOVER;
-	self->s.dmgFlags = HINT_CHAIR;  // so client knows what kind of mover it is for cursorhints
 
 	self->nextthink = level.time + FRAMETIME;
 
-	self->r.ownerNum = self->s.number;
+	// landed: no owner and no bounce again, as for a map chair that never
+	// fell; pushes rely on G_RunItem's trace stopping the chair (see
+	// Props_Chair_Think)
+	self->r.ownerNum = ENTITYNUM_NONE;
+	self->physicsBounce = 0;
 
 	if ( len > 256 ) {
 		self->die( self, self, NULL, 10, 0 );
@@ -1161,6 +1127,11 @@ void Props_Chair_Think( gentity_t *self ) {
 	}
 
 	if ( self->s.groundEntityNum == -1 ) {
+		// Just_Got_Thrown hands a prop that lands to the chair think,
+		// touch and die, so only the props that think here (chairs and
+		// desk lamps) fall: a barrel (Props_Barrel_Think) still hangs where
+		// it lost the ground
+		qboolean canFall = ( self->think == Props_Chair_Think );
 
 		self->physicsObject = qtrue;
 		self->physicsBounce = 0.2;
@@ -1173,6 +1144,20 @@ void Props_Chair_Think( gentity_t *self ) {
 		self->active = qfalse;
 
 		self->think = Just_Got_Thrown;
+
+		if ( canFall ) {
+			// G_RunItem traces a falling prop with its owner as the pass
+			// entity, and a map chair has none: the trace would stop on
+			// the chair itself. Make the chair its own owner while it
+			// falls, and have Just_Got_Thrown measure the fall from here.
+			self->r.ownerNum = self->s.number;
+			VectorCopy( self->r.currentOrigin, self->s.origin2 );
+
+			// no pushes while it falls: Prop_Touch would swap the fall for
+			// a level slide that nothing ends. Just_Got_Thrown puts the
+			// touch back on landing.
+			self->touch = 0;
+		}
 
 		if ( self->s.pos.trType != TR_GRAVITY ) {
 			self->s.pos.trType = TR_GRAVITY;
@@ -1655,7 +1640,7 @@ void SP_Props_ChairSide( gentity_t *ent ) {
 	snd_ceramicbreak = G_SoundIndex( "sound/world/ceramicbreak.wav" );
 	snd_chaircreak = G_SoundIndex( "sound/world/chaircreak.wav" );
 	snd_chairthrow = G_SoundIndex( "sound/props/throw/chairthudgrunt.wav" );
-	snd_chairhitground = G_SoundIndex( "sound/props/chair/chairthud.wav" );
+	G_SoundIndex( "sound/props/chair/chairthud.wav" );   // the landing thud: Just_Got_Thrown
 }
 
 //----(SA)	modified
@@ -1715,7 +1700,7 @@ void SP_Props_ChateauChair( gentity_t *ent ) {
 	snd_ceramicbreak = G_SoundIndex( "sound/world/ceramicbreak.wav" );
 	snd_chaircreak = G_SoundIndex( "sound/world/chaircreak.wav" );
 	snd_chairthrow = G_SoundIndex( "sound/props/throw/chairthudgrunt.wav" );
-	snd_chairhitground = G_SoundIndex( "sound/props/chair/chairthud.wav" );
+	G_SoundIndex( "sound/props/chair/chairthud.wav" );   // the landing thud: Just_Got_Thrown
 }
 
 

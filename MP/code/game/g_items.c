@@ -1345,7 +1345,10 @@ void G_RunItemProp( gentity_t *ent, vec3_t origin ) {
 
 	traceEnt = &g_entities[ trace.entityNum ];
 
-	if ( traceEnt && traceEnt->takedamage && traceEnt != ent ) {
+	// what a thrown prop hits, to push its debris away from when it
+	// breaks (Props_Chair_Animate). A map chair that loses the ground
+	// falls as its own owner (Props_Chair_Think): nobody threw it
+	if ( traceEnt && traceEnt->takedamage && traceEnt != ent && owner != ent ) {
 		ent->enemy = traceEnt;
 	}
 
