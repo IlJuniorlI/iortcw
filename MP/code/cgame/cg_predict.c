@@ -641,6 +641,120 @@ static void CG_SmoothViewOffset( const smoothStep_t *step, int cmdTime ) {
 
 /*
 =================
+Pmove state the server doesn't send
+
+Pmove keeps some state in the player state that snapshots don't carry
+(weapHeat[]): the server keeps it for each player from command to
+command, but cgame started every prediction from zero. Keep what each
+predicted command ended with, and start the next prediction from the
+entry for the snapshot's last command, when the fields the snapshot
+does carry show that prediction matched the server's. Commands run the
+same on both sides, so the state is then exactly the server's.
+=================
+*/
+typedef struct {
+	qboolean valid;
+	int cmdNum;
+	int commandTime;            // after the command
+
+	// the entry is used only when these match the snapshot's
+	int weapon;
+	int weaponTime;
+	int weaponstate;
+	int curWeapHeat;
+	int teleportBit;
+
+	int weapHeat[WP_NUM_WEAPONS];
+} predictCarry_t;
+
+static predictCarry_t cg_predictCarry[CMD_BACKUP];
+
+static void CG_StorePredictCarry( int cmdNum, const playerState_t *ps ) {
+	predictCarry_t *c = &cg_predictCarry[cmdNum & CMD_MASK];
+
+	c->valid = qtrue;
+	c->cmdNum = cmdNum;
+	c->commandTime = ps->commandTime;
+	c->weapon = ps->weapon;
+	c->weaponTime = ps->weaponTime;
+	c->weaponstate = ps->weaponstate;
+	c->curWeapHeat = ps->curWeapHeat;
+	c->teleportBit = ps->eFlags & EF_TELEPORT_BIT;
+	memcpy( c->weapHeat, ps->weapHeat, sizeof( c->weapHeat ) );
+}
+
+/*
+=================
+CG_RestorePredictCarry
+
+ps is the snapshot's player state the prediction starts from, current
+the newest command, spawned set when the player spawned since the last
+prediction or the map restarted: ClientSpawn cleared the server's copy
+=================
+*/
+static void CG_RestorePredictCarry( playerState_t *ps, int current, qboolean spawned ) {
+	const predictCarry_t *c;
+	int cmdNum, maxHeat, heat;
+
+	if ( spawned ) {
+		memset( cg_predictCarry, 0, sizeof( cg_predictCarry ) );
+	}
+
+	// the newest command that ended at the snapshot's command time;
+	// commands that ran nothing (pmove_fixed) share it with the same state
+	for ( cmdNum = current; cmdNum > current - CMD_BACKUP; cmdNum-- ) {
+		c = &cg_predictCarry[cmdNum & CMD_MASK];
+		if ( !c->valid || c->cmdNum != cmdNum || c->commandTime > ps->commandTime ) {
+			continue;
+		}
+		if ( c->commandTime < ps->commandTime ) {
+			break;
+		}
+		if ( c->weapon != ps->weapon || c->weaponTime != ps->weaponTime
+			 || c->weaponstate != ps->weaponstate || c->curWeapHeat != ps->curWeapHeat
+			 || c->teleportBit != ( ps->eFlags & EF_TELEPORT_BIT ) ) {
+			break;
+		}
+		memcpy( ps->weapHeat, c->weapHeat, sizeof( c->weapHeat ) );
+		return;
+	}
+
+	// no prediction to go on (the first one, after a spawn, or one the
+	// server didn't agree with): rebuild the current weapon's heat
+	if ( ps->weapon <= WP_NONE || ps->weapon >= WP_NUM_WEAPONS ) {
+		return;
+	}
+	maxHeat = ammoTable[ps->weapon].maxHeat;
+	if ( maxHeat <= 0 ) {
+		return;
+	}
+
+	// curWeapHeat puts it within maxHeat / 255 above its value: take the
+	// middle
+	heat = 0;
+	if ( ps->curWeapHeat > 0 ) {
+		heat = ( ( 2 * ps->curWeapHeat + 1 ) * maxHeat ) / 510;
+	}
+
+	// a shot in the command's last step adds its heat after curWeapHeat
+	// is taken; it leaves weaponTime at the next shot's delay, or at
+	// 2000 when the weapon overheated, which caps the heat at maxHeat
+	if ( ps->weaponstate == WEAPON_FIRING && ps->weaponTime == 2000 ) {
+		heat = maxHeat;
+	} else {
+		if ( ps->weaponstate == WEAPON_FIRING && ps->weaponTime == ammoTable[ps->weapon].nextShotTime ) {
+			heat += ammoTable[ps->weapon].nextShotTime;
+		}
+		// it would have overheated
+		if ( heat >= maxHeat ) {
+			heat = maxHeat - 1;
+		}
+	}
+	ps->weapHeat[ps->weapon] = heat;
+}
+
+/*
+=================
 CG_CheckPredictionError
 
 The prediction has reached the time the last frame's ended at: if it put
@@ -857,6 +971,12 @@ void CG_PredictPlayerState( void ) {
 	cg.predictedPlayerState.venomTime               = oldPlayerState.venomTime;
 //----(SA)	end
 
+	// a spawn as CG_TransitionPlayerState sees it, which calls CG_Respawn
+	// only after this prediction
+	CG_RestorePredictCarry( &cg.predictedPlayerState, current, cg.mapRestart
+		|| cg.predictedPlayerState.clientNum != oldPlayerState.clientNum
+		|| cg.predictedPlayerState.persistant[PERS_SPAWN_COUNT] != oldPlayerState.persistant[PERS_SPAWN_COUNT] );
+
 	// RF, anim system
 	if ( cg_animState.integer ) {
 		cg.predictedPlayerState.aiState = cg_animState.integer - 1;
@@ -941,6 +1061,7 @@ void CG_PredictPlayerState( void ) {
 
 		startTime = cg_pmove.ps->commandTime;
 		Pmove( &cg_pmove );
+		CG_StorePredictCarry( cmdNum, cg_pmove.ps );
 
 		moved = qtrue;
 		latestRan = ( cg_pmove.ps->commandTime != startTime );
