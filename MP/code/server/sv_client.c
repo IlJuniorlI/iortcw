@@ -1695,7 +1695,7 @@ static qboolean SV_ClientCommand( client_t *cl, msg_t *msg ) {
 	// anything else means that the end of the packet cut the command off:
 	// past the end MSG_ReadByte reads -1, and writers that stop a few bytes
 	// short of the end can leave a stray byte that reads as the rest of it.
-	// A client writes every unacknowledged command into each packet,
+	// Older clients write every unacknowledged command into each packet,
 	// fitting or not. Leave it unrun and unacknowledged, so that the client
 	// sends it again whole, and stop here, as nothing of the packet follows.
 	next = MSG_LookaheadByte( msg );
