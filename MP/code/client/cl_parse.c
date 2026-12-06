@@ -673,7 +673,13 @@ void CL_ParseGamestate( msg_t *msg ) {
 		Q_strncpyz(cl_oldGame, oldGame, sizeof(cl_oldGame));
 	}
 
-	FS_ConditionalRestart(clc.checksumFeed, qfalse);
+	if ( FS_ConditionalRestart( clc.checksumFeed, qfalse ) ) {
+		// restarting the game cleared cls, so cls.realtime counts from 0
+		// again: restart the connection times taken from it, or the next
+		// packet waits until the clock passes the last one's time
+		clc.lastPacketSentTime = -9999;
+		clc.lastPacketTime = cls.realtime;
+	}
 
 	// This used to call CL_StartHunkUsers, but now we enter the download state before loading the
 	// cgame
