@@ -1210,6 +1210,13 @@ void CG_AddLagometerSnapshotInfo( snapshot_t *snap ) {
 	lagometer.snapshotTime = snap->serverTime;
 }
 
+// how old the newest command the server has run (in the snapshot drawn)
+// may get before "Connection Interrupted" shows: about when it did at the
+// default com_maxfps 76, once the oldest of 64 commands was waiting. That
+// command is about a ping and a snapshot old, so it shows from about
+// 750 ms of ping.
+#define DISCONNECT_MSEC 850
+
 /*
 ==============
 CG_DrawDisconnect
@@ -1219,16 +1226,15 @@ Should we draw something differnet for long lag vs no packets?
 */
 static void CG_DrawDisconnect( void ) {
 	float x, y;
-	int cmdNum;
-	usercmd_t cmd;
 	const char      *s;
 	int w;
 
-	// draw the phone jack if we are completely past our buffers
-	cmdNum = trap_GetCurrentCmdNumber() - CMD_BACKUP + 1;
-	trap_GetUserCmd( cmdNum, &cmd );
-	if ( cmd.serverTime <= cg.snap->ps.commandTime
-		 || cmd.serverTime > cg.time ) { // special check for map_restart
+	// draw the phone jack if the server hasn't run any command made in
+	// the last DISCONNECT_MSEC (commands carry the cg.time they were
+	// made at). A time rather than a number of commands, which would be
+	// a different time at every frame rate. In a demo it shows when the
+	// recording player's commands stalled.
+	if ( cg.snap->ps.commandTime >= cg.time - DISCONNECT_MSEC ) {
 		return;
 	}
 

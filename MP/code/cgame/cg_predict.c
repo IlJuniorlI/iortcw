@@ -511,7 +511,7 @@ to ease the jerk.
 =================
 */
 void CG_PredictPlayerState( void ) {
-	int cmdNum, current;
+	int cmdNum, current, first;
 	playerState_t oldPlayerState;
 	qboolean moved;
 	usercmd_t oldestCmd;
@@ -589,8 +589,8 @@ void CG_PredictPlayerState( void ) {
 	// can't accurately predict a current position, so just freeze at
 	// the last good position we had
 	cmdNum = current - CMD_BACKUP + 1;
-	trap_GetUserCmd( cmdNum, &oldestCmd );
-	if ( oldestCmd.serverTime > cg.snap->ps.commandTime
+	if ( trap_GetUserCmd( cmdNum, &oldestCmd )
+		 && oldestCmd.serverTime > cg.snap->ps.commandTime
 		 && oldestCmd.serverTime < cg.time ) {  // special check for map_restart
 		if ( cg_showmiss.integer ) {
 			CG_Printf( "exceeded PACKET_BACKUP on commands\n" );
@@ -638,9 +638,22 @@ void CG_PredictPlayerState( void ) {
 		cg.predictedPlayerState.aiState = cg_animState.integer - 1;
 	}
 
+	// find the first command the server hasn't run yet, walking back from
+	// the newest; older ones would only be skipped below, and there can be
+	// CMD_BACKUP of them. The server only updates the view angles when it
+	// runs a command, so these don't need the pmove_fixed view update either.
+	for ( first = current; first > current - CMD_BACKUP + 1; first-- ) {
+		usercmd_t cmd;
+
+		if ( !trap_GetUserCmd( first - 1, &cmd )
+			 || cmd.serverTime <= cg.predictedPlayerState.commandTime ) {
+			break;
+		}
+	}
+
 	// run cmds
 	moved = qfalse;
-	for ( cmdNum = current - CMD_BACKUP + 1 ; cmdNum <= current ; cmdNum++ ) {
+	for ( cmdNum = first ; cmdNum <= current ; cmdNum++ ) {
 		// get the command
 		trap_GetUserCmd( cmdNum, &cg_pmove.cmd );
 		// get the previous command

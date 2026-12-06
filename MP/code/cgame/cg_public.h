@@ -28,11 +28,15 @@ If you have questions concerning this license or the applicable additional terms
 
 
 
-#define CMD_BACKUP          64
+#define CMD_BACKUP          512
 #define CMD_MASK            ( CMD_BACKUP - 1 )
 // allow a lot of command backups for very fast systems
 // multiple commands may be combined into a single packet, so this
 // needs to be larger than PACKET_BACKUP
+// there is one command per client frame, and prediction needs every
+// command the server hasn't acknowledged: 512 covers 512 ms at 1000 fps.
+// Must be a power of two. The engine and cgame share it; a cgame built
+// with a smaller value just asks for fewer commands.
 
 
 #define MAX_ENTITIES_IN_SNAPSHOT    256
