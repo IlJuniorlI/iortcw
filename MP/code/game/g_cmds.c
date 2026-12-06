@@ -1971,6 +1971,7 @@ void Cmd_Activate_f( gentity_t *ent ) {
 					 && !( traceEnt->s.eFlags & EF_SMOKING ) && ( cl->ps.weapon != WP_SNIPERRIFLE ) ) { // JPW NERVE no mg42 while scoped in
 					// DHM - Remember initial gun position to restore later
 					vec3_t point;
+					gentity_t *gun = NULL;
 
 					AngleVectors( traceEnt->s.apos.trBase, forward, NULL, NULL );
 					VectorMA( traceEnt->r.currentOrigin, -36, forward, point );
@@ -1982,6 +1983,17 @@ void Cmd_Activate_f( gentity_t *ent ) {
 					// Zero out velocity
 					VectorCopy( vec3_origin, ent->client->ps.velocity );
 					VectorCopy( vec3_origin, ent->s.pos.trDelta );
+
+					// a gun the player just left, or activated without its
+					// think mounting them yet, holds them until that think,
+					// which would then mount them again behind it
+					while ( ( gun = G_Find( gun, FOFS( classname ), "misc_mg42" ) ) != NULL ) {
+						if ( gun->active && gun->r.ownerNum == ent->s.number ) {
+							gun->active = qfalse;
+							gun->r.ownerNum = gun->s.number;
+							gun->s.otherEntityNum = gun->s.number;
+						}
+					}
 
 					traceEnt->active = qtrue;
 					ent->active = qtrue;
