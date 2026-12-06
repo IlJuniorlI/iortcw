@@ -2011,6 +2011,22 @@ void ClientSpawn( gentity_t *ent, qboolean revived ) {
 	// run a client frame to drop exactly to the floor,
 	// initialize animations and other things
 	client->ps.commandTime = level.time - 100;
+	// ClientThink runs the frame to the time of the client's last command
+	// (the one fetched above), where its next commands carry on. That is
+	// about a round trip behind level.time, and at a map_restart, where
+	// this runs 200 ms after the restart's first frame, more. When it is
+	// 100 ms or more behind, start the frame 100 ms before the command,
+	// or it wouldn't run. Commands over 1000 ms old are left to
+	// ClientThink_real, which moves them up to level.time - 1000, and so
+	// is a client with no command yet (serverTime 0), which in the first
+	// second of a map isn't 1000 ms old. With g_synchronousClients,
+	// ClientThink leaves the frame to G_RunClient, which runs it to
+	// level.time.
+	if ( !g_synchronousClients.integer && ent->client->pers.cmd.serverTime > 0 &&
+		 ent->client->pers.cmd.serverTime <= client->ps.commandTime &&
+		 ent->client->pers.cmd.serverTime >= level.time - 1000 ) {
+		client->ps.commandTime = ent->client->pers.cmd.serverTime - 100;
+	}
 	ent->client->pers.cmd.serverTime = level.time;
 	ClientThink( ent - g_entities );
 
