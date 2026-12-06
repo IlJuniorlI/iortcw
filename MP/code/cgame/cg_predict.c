@@ -514,12 +514,12 @@ static void CG_TouchTriggerPrediction( void ) {
 Pmove state the server doesn't send
 
 Pmove keeps some state in the player state that snapshots don't carry
-(weapHeat[]): the server keeps it for each player from command to
-command, but cgame started every prediction from zero. Keep what each
-predicted command ended with, and start the next prediction from the
-entry for the snapshot's last command, when the fields the snapshot
-does carry show that prediction matched the server's. Commands run the
-same on both sides, so the state is then exactly the server's.
+(weapHeat[], releasedFire): the server keeps it for each player from
+command to command, but cgame started every prediction from zero. Keep
+what each predicted command ended with, and start the next prediction
+from the entry for the snapshot's last command, when the fields the
+snapshot does carry show that prediction matched the server's. Commands
+run the same on both sides, so the state is then exactly the server's.
 =================
 */
 typedef struct {
@@ -535,6 +535,7 @@ typedef struct {
 	int teleportBit;
 
 	int weapHeat[WP_NUM_WEAPONS];
+	qboolean releasedFire;      // the pistols' quick re-fire
 } predictCarry_t;
 
 static predictCarry_t cg_predictCarry[CMD_BACKUP];
@@ -551,6 +552,7 @@ static void CG_StorePredictCarry( int cmdNum, const playerState_t *ps ) {
 	c->curWeapHeat = ps->curWeapHeat;
 	c->teleportBit = ps->eFlags & EF_TELEPORT_BIT;
 	memcpy( c->weapHeat, ps->weapHeat, sizeof( c->weapHeat ) );
+	c->releasedFire = ps->releasedFire;
 }
 
 /*
@@ -585,12 +587,14 @@ static void CG_RestorePredictCarry( playerState_t *ps, int current, qboolean spa
 			break;
 		}
 		memcpy( ps->weapHeat, c->weapHeat, sizeof( c->weapHeat ) );
+		ps->releasedFire = c->releasedFire;
 		return;
 	}
 
 	// no prediction to go on (the first one, after a spawn, one the
 	// server didn't agree with, or a snapshot whose last command is older
-	// than the CMD_BACKUP commands kept): rebuild the current weapon's heat
+	// than the CMD_BACKUP commands kept): releasedFire stays unset, and
+	// the current weapon's heat is rebuilt
 	if ( ps->weapon <= WP_NONE || ps->weapon >= WP_NUM_WEAPONS ) {
 		return;
 	}
