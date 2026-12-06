@@ -868,7 +868,11 @@ void SV_SendClientMessages( void ) {
 			continue;		// Drop this snapshot if the packet queue is still full or delta compression will break
 		}
 
+		// bots are sent nothing, so their rateStart never moves on from 0
+		// (or a previous client's time in the slot), which reads as the
+		// rate holding them once Sys_Milliseconds() turns negative
 		if(!(c->netchan.remoteAddress.type == NA_LOOPBACK ||
+		     c->netchan.remoteAddress.type == NA_BOT ||
 		     (sv_lanForceRate->integer && Sys_IsLANAddress(c->netchan.remoteAddress))))
 		{
 			// rate control for clients not on LAN 
