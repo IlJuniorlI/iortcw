@@ -2984,6 +2984,18 @@ static void PM_Weapon( void ) {
 		PM_AddEvent( EV_FIRE_WEAPON );
 	}
 
+	// the Panzerfaust pushes its shooter back (not the cast AI characters,
+	// which a map can spawn). This was in the server's FireWeapon, after
+	// the command's move, so cgame never predicted it; here it also comes
+	// after this step's move, and the server fires the rocket for the
+	// event above as before
+	if ( pm->ps->weapon == WP_PANZERFAUST && !pm->ps->aiChar ) {
+		vec3_t forward;
+
+		AngleVectors( pm->ps->viewangles, forward, NULL, NULL );
+		VectorMA( pm->ps->velocity, -64, forward, pm->ps->velocity );
+	}
+
 	// RF
 	pm->ps->releasedFire = qfalse;
 	pm->ps->lastFireTime = pm->cmd.serverTime;
