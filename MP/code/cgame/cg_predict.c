@@ -621,7 +621,7 @@ void CG_PredictPlayerState( void ) {
 		trap_Cvar_Update( &pmove_msec );
 	}
 
-	cg_pmove.pmove_fixed = pmove_fixed.integer; // | cg_pmove_fixed.integer;
+	cg_pmove.pmove_fixed = pmove_fixed.integer;
 	cg_pmove.pmove_msec = pmove_msec.integer;
 
 //----(SA)	added

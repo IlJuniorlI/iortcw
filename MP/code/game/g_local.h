@@ -499,7 +499,6 @@ typedef struct {
 	qboolean localClient;           // true if "ip" info key is "localhost"
 	qboolean initialSpawn;          // the first spawn should be at a cool location
 	qboolean predictItemPickup;     // based on cg_predictItems userinfo
-	qboolean pmoveFixed;            //
 	char netname[MAX_NETNAME];
 
 	int autoActivate;               // based on cg_autoactivate userinfo		(uses the PICKUP_ values above)
