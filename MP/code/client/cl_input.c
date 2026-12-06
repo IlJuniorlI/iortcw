@@ -787,7 +787,7 @@ The commands created since the last packet sent
 =================
 */
 static int CL_NewCommandCount( void ) {
-	return cl.cmdNumber - cl.outPackets[ ( clc.netchan.outgoingSequence - 1 ) & PACKET_MASK ].p_cmdNumber;
+	return cl.cmdNumber - cl.outPackets[ ( clc.netchan.outgoingSequence - 1 ) & OUT_PACKET_MASK ].p_cmdNumber;
 }
 
 /*
@@ -927,7 +927,7 @@ void CL_WritePacket( void ) {
 	} else if ( cl_packetdup->integer > 5 ) {
 		Cvar_Set( "cl_packetdup", "5" );
 	}
-	oldPacketNum = ( clc.netchan.outgoingSequence - 1 - cl_packetdup->integer ) & PACKET_MASK;
+	oldPacketNum = ( clc.netchan.outgoingSequence - 1 - cl_packetdup->integer ) & OUT_PACKET_MASK;
 	count = cl.cmdNumber - cl.outPackets[ oldPacketNum ].p_cmdNumber;
 	if ( count > MAX_PACKET_USERCMDS ) {
 		// Keep the newest commands. CL_ReadyToSendPacket sends before more
@@ -1026,8 +1026,9 @@ void CL_WritePacket( void ) {
 	//
 	// deliver the message
 	//
-	packetNum = clc.netchan.outgoingSequence & PACKET_MASK;
+	packetNum = clc.netchan.outgoingSequence & OUT_PACKET_MASK;
 	cl.outPackets[ packetNum ].p_realtime = cls.realtime;
+	cl.outPackets[ packetNum ].p_sent = qtrue;
 	cl.outPackets[ packetNum ].p_serverTime = oldcmd->serverTime;
 	cl.outPackets[ packetNum ].p_cmdNumber = cl.cmdNumber;
 	clc.lastPacketSentTime = cls.realtime;
