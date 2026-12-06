@@ -2326,9 +2326,10 @@ void PM_AdjustAimSpreadScale( void ) {
 			for ( i = 0; i < 2; i++ )
 				viewchange += fabs( pm->ps->velocity[i] );
 		} else {
-			// take player view rotation into account
+			// take player view rotation into account; the angles are
+			// 0..65535, so take the difference the short way round
 			for ( i = 0; i < 2; i++ )
-				viewchange += fabs( SHORT2ANGLE( pm->cmd.angles[i] ) - SHORT2ANGLE( pm->oldcmd.angles[i] ) );
+				viewchange += fabs( SHORT2ANGLE( (short)( pm->cmd.angles[i] - pm->oldcmd.angles[i] ) ) );
 		}
 
 		viewchange = (float)viewchange / cmdTime;   // convert into this movement for a second
