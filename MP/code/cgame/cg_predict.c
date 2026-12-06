@@ -753,6 +753,7 @@ void CG_PredictPlayerState( void ) {
 
 	cg_pmove.pmove_fixed = pmove_fixed.integer;
 	cg_pmove.pmove_msec = pmove_msec.integer;
+	cg_pmove.decoupleFps = cgs.decoupleFps;
 
 	// the step the latest command rounds up to, and the one before
 	smooth = CG_SmoothFixedPhysics( &cg.predictedPlayerState );
@@ -872,6 +873,7 @@ void CG_PredictPlayerState( void ) {
 		// when it actually inflicts damage
 		cg_pmove.gauntletHit = qfalse;
 
+		cg_pmove.unroundedTime = cg_pmove.cmd.serverTime;
 		if ( cg_pmove.pmove_fixed ) {
 			cg_pmove.cmd.serverTime = ( ( cg_pmove.cmd.serverTime + pmove_msec.integer - 1 ) / pmove_msec.integer ) * pmove_msec.integer;
 		}

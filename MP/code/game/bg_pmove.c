@@ -2230,6 +2230,9 @@ void PM_CoolWeapons( void ) {
 /*
 ==============
 PM_AdjustAimSpreadScale
+
+cmdTime is the time to account for in seconds, viewTurn how far the
+view turned over it in degrees, pitch plus yaw
 ==============
 */
 //#define	AIMSPREAD_DECREASE_RATE		300.0f
@@ -2238,11 +2241,11 @@ PM_AdjustAimSpreadScale
 #define AIMSPREAD_VIEWRATE_MIN      30.0f       // degrees per second
 #define AIMSPREAD_VIEWRATE_RANGE    120.0f      // degrees per second
 
-void PM_AdjustAimSpreadScale( void ) {
+void PM_AdjustAimSpreadScale( float cmdTime, float viewTurn ) {
 //	int		increase, decrease, i;
 	int i;
 	float increase, decrease;       // (SA) was losing lots of precision on slower weapons (scoped)
-	float viewchange, cmdTime, wpnScale;
+	float viewchange, wpnScale;
 
 	// all weapons are very inaccurate in zoomed mode
 	if ( pm->ps->eFlags & EF_ZOOMING ) {
@@ -2251,8 +2254,6 @@ void PM_AdjustAimSpreadScale( void ) {
 		pm->ps->aimSpreadScaleFloat = 255;
 		return;
 	}
-
-	cmdTime = (float)( pm->cmd.serverTime - pm->oldcmd.serverTime ) / 1000.0;
 
 	wpnScale = 0.0f;
 	switch ( pm->ps->weapon ) {
@@ -2326,10 +2327,8 @@ void PM_AdjustAimSpreadScale( void ) {
 			for ( i = 0; i < 2; i++ )
 				viewchange += fabs( pm->ps->velocity[i] );
 		} else {
-			// take player view rotation into account; the angles are
-			// 0..65535, so take the difference the short way round
-			for ( i = 0; i < 2; i++ )
-				viewchange += fabs( SHORT2ANGLE( (short)( pm->cmd.angles[i] - pm->oldcmd.angles[i] ) ) );
+			// take player view rotation into account
+			viewchange = viewTurn;
 		}
 
 		viewchange = (float)viewchange / cmdTime;   // convert into this movement for a second
@@ -4008,13 +4007,36 @@ void PmoveSingle( pmove_t *pmove ) {
 
 /*
 ================
+PM_ViewTurn
+
+How far the command turns the view from the given command angles, in
+degrees, pitch plus yaw. The angles are 0..65535, so take the
+difference the short way round.
+================
+*/
+static float PM_ViewTurn( const int *fromAngles ) {
+	float turn;
+	int i;
+
+	turn = 0;
+	for ( i = 0; i < 2; i++ ) {
+		turn += fabs( SHORT2ANGLE( (short)( pm->cmd.angles[i] - fromAngles[i] ) ) );
+	}
+
+	return turn;
+}
+
+/*
+================
 Pmove
 
 Can be called by either the server or the client
 ================
 */
 int Pmove( pmove_t *pmove ) {
-	int finalTime;
+	int finalTime, startTime, cmdTime, fromTime;
+	const int *fromAngles;
+	float viewRate;
 
 	// Ridah
 	if ( pmove->ps->eFlags & EF_DUMMY_PMOVE ) {
@@ -4037,7 +4059,33 @@ int Pmove( pmove_t *pmove ) {
 
 	// RF
 	pm = pmove;
-	PM_AdjustAimSpreadScale();
+	startTime = pm->ps->commandTime;
+	viewRate = 0;
+	if ( !pm->decoupleFps ) {
+		PM_AdjustAimSpreadScale( (float)( pm->cmd.serverTime - pm->oldcmd.serverTime ) / 1000.0,
+								 PM_ViewTurn( pm->oldcmd.angles ) );
+	} else {
+		// how fast the view turns, in degrees per second, between this
+		// command and the one that ran the last step. With fixed steps the
+		// server skips commands that end inside a step it has already run,
+		// so oldcmd may not be that one. Times are the commands' own,
+		// before rounding up to the step: the commands that run steps are
+		// unevenly spaced in time, which steps of 8 ms don't show.
+		cmdTime = pm->unroundedTime ? pm->unroundedTime : pm->cmd.serverTime;
+		if ( pm->pmext->stepAnglesTime == startTime && cmdTime > pm->pmext->stepAnglesCmdTime ) {
+			fromAngles = pm->pmext->stepAngles;
+			fromTime = pm->pmext->stepAnglesCmdTime;
+		} else {
+			// no record of that command (just spawned, or client prediction
+			// from a snapshot): turn from oldcmd, over the steps' time
+			fromAngles = pm->oldcmd.angles;
+			fromTime = startTime;
+			cmdTime = finalTime;
+		}
+		if ( cmdTime > fromTime ) {
+			viewRate = PM_ViewTurn( fromAngles ) * 1000.0f / ( cmdTime - fromTime );
+		}
+	}
 
 //	startedTorsoAnim = -1;
 //	startedLegAnim = -1;
@@ -4059,11 +4107,25 @@ int Pmove( pmove_t *pmove ) {
 			}
 		}
 		pmove->cmd.serverTime = pmove->ps->commandTime + msec;
+
+		if ( pmove->decoupleFps ) {
+			// once per step, so the spread is the same at any frame rate:
+			// what a 125 fps client gets with 8 ms steps
+			PM_AdjustAimSpreadScale( msec / 1000.0, viewRate * msec / 1000.0f );
+		}
+
 		PmoveSingle( pmove );
 
 		if ( pmove->ps->pm_flags & PMF_JUMP_HELD ) {
 			pmove->cmd.upmove = 20;
 		}
+	}
+
+	if ( pmove->decoupleFps && finalTime != startTime ) {
+		pmove->pmext->stepAnglesTime = finalTime;
+		pmove->pmext->stepAnglesCmdTime = pmove->unroundedTime ? pmove->unroundedTime : finalTime;
+		pmove->pmext->stepAngles[0] = pmove->cmd.angles[0];
+		pmove->pmext->stepAngles[1] = pmove->cmd.angles[1];
 	}
 
 	//PM_CheckStuck();

@@ -859,7 +859,8 @@ void ClientThink_real( gentity_t *ent ) {
 //		G_Printf("serverTime >>>>>\n" );
 	}
 
-	// for antilag, before pmove_fixed rounds it below
+	// for antilag and the aim spread (pm.unroundedTime), before
+	// pmove_fixed rounds it below
 	client->pers.cmdTime = ucmd->serverTime;
 
 	msec = ucmd->serverTime - client->ps.commandTime;
@@ -1085,6 +1086,8 @@ void ClientThink_real( gentity_t *ent ) {
 
 	pm.pmove_fixed = pmove_fixed.integer;
 	pm.pmove_msec = pmove_msec.integer;
+	pm.decoupleFps = g_decoupleFps.integer;
+	pm.unroundedTime = client->pers.cmdTime;
 
 	pm.noWeapClips = ( g_dmflags.integer & DF_NO_WEAPRELOAD ) > 0;
 	if ( ent->aiCharacter && AICast_NoReload( ent->s.number ) ) {

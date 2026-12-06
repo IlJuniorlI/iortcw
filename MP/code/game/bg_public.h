@@ -279,6 +279,13 @@ typedef struct {
 	float varc, harc;
 	vec3_t centerangles;
 
+	// g_decoupleFps: the angles and unrounded time of the command that
+	// ran the last movement step, and the time that step ended, for the
+	// aim spread turn rate
+	int stepAnglesTime;
+	int stepAnglesCmdTime;
+	int stepAngles[2];
+
 } pmoveExt_t;   // data used both in client and server - store it here
 // generally useful for data you want to manipulate in bg_* and cgame, or bg_* and game
 // instead of playerstate to prevent different engine versions of playerstate between XP and MP
@@ -319,6 +326,10 @@ typedef struct {
 	// for fixed msec Pmove
 	int pmove_fixed;
 	int pmove_msec;
+
+	// g_decoupleFps: aim spread per movement step, as a 125 fps client gets it
+	qboolean decoupleFps;
+	int unroundedTime;              // cmd.serverTime before pmove_fixed rounded it up, 0 if not known
 
 	// callbacks to test the world
 	// these will be different functions during game and cgame
