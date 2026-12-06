@@ -50,9 +50,13 @@ void G_StoreClientPosition( gentity_t* ent ) {
 
 	top = ent->client->topMarker;
 
-	// new frame, mark the old marker's time as the end of the last frame
-	if ( ent->client->clientMarkers[top].time < level.time ) {
-		ent->client->clientMarkers[top].time = level.previousTime;
+	// new frame, mark the old marker's time as the end of its frame.
+	// Commands run between frames, several per frame from a client that
+	// makes more commands than the server ticks, and none in some frames
+	// from one that sends fewer packets: the ones in a frame all update
+	// that frame's marker.
+	if ( ent->client->clientMarkers[top].servertime < level.time ) {
+		ent->client->clientMarkers[top].time = ent->client->clientMarkers[top].servertime;
 		top = ent->client->topMarker = ent->client->topMarker == MAX_CLIENT_MARKERS - 1 ? 0 : ent->client->topMarker + 1;
 	}
 
@@ -193,6 +197,7 @@ void G_ResetMarkers(gentity_t *ent)
 		VectorCopy(ent->r.mins, ent->client->clientMarkers[i].mins);
 		VectorCopy(ent->r.maxs, ent->client->clientMarkers[i].maxs);
 		VectorCopy(ent->r.currentOrigin, ent->client->clientMarkers[i].origin);
+		ent->client->clientMarkers[i].servertime = time;
 		ent->client->clientMarkers[i].time = time;
 	}
 }
