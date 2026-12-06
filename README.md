@@ -125,6 +125,7 @@ The defaults for these variables differ depending on the target platform.
 * cl_consoleKeys - space delimited list of key names or characters that toggle the console
 * cl_mouseAccelStyle ( 0 )- Set to 1 for QuakeLive mouse acceleration behaviour, 0 for standard
 * cl_mouseAccelOffset ( 5 ) - Tuning the acceleration curve, see below
+* cl_netcaps (read only) - What the client supports, published in its userinfo: 1 = servers above sv_fps 20
 
 * con_autochat ( 1 ) - Set to 0 to disable sending console input text as chat when there is not a slash at the beginning
 * con_autoclear ( 1 ) - Set to 0 to disable clearing console input text when console is closed
@@ -189,6 +190,7 @@ The defaults for these variables differ depending on the target platform.
 * com_protocol - Specify protocol version number for current iortcw protocol, see "Network protocols" section below (startup only)
 
 * sv_banFile - Name of the file that is used for storing the server bans
+* sv_netcaps (read only) - What the server supports, published in its serverinfo: 1 = sv_fps above 20
 
 * net_ip6 - IPv6 address to bind to
 * net_port6 - port to bind to using the ipv6 address
@@ -255,6 +257,17 @@ The defaults for these variables differ depending on the target platform.
 * addbot random - the bot name "random" now selects a random bot
 
 #### README for Users
+
+###### Settings for players on fast servers
+
+On a server above sv_fps 20, set:
+
+	com_maxfps 125      // applies after a restart
+	cl_maxpackets 125   // 25 to 125
+	snaps 125
+	rate 90000          // or more; servers take up to 250000
+
+New installs start with cl_maxpackets 125, snaps 125 and rate 90000; saved configs keep their values. When you connect to a server whose sv_fps your settings can't keep up with, the console says which of them to change. The main menu's LAN/CABLE/xDSL connection type sets rate 90000 and cl_maxpackets 125; the in-game System menu's sets only the rate.
 
 ###### Using shared libraries instead of qvm:
 
