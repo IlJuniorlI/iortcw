@@ -47,6 +47,7 @@ If you have questions concerning this license or the applicable additional terms
 
 #define FRAMETIME           100                 // msec
 #define REFERENCE_FRAMEMSEC 50                  // the 20 Hz server tick the game was tuned for
+#define DECOUPLE_PMOVE_MSEC 8                   // pmove step under g_decoupleFps, whatever the tick
 #define EVENT_VALID_MSEC    300
 #define CARNAGE_REWARD_TIME 3000
 #define REWARD_SPRITE_TIME  2000
@@ -1192,6 +1193,8 @@ extern vmCvar_t g_enableBreath;
 extern vmCvar_t g_smoothClients;
 extern vmCvar_t pmove_fixed;
 extern vmCvar_t pmove_msec;
+extern vmCvar_t g_decoupleFps;
+extern vmCvar_t g_decoupleSaved;
 
 //Rafael
 extern vmCvar_t g_autoactivate;

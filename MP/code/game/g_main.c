@@ -124,6 +124,8 @@ vmCvar_t g_enableBreath;
 vmCvar_t g_smoothClients;
 vmCvar_t pmove_fixed;
 vmCvar_t pmove_msec;
+vmCvar_t g_decoupleFps;
+vmCvar_t g_decoupleSaved;
 
 // Rafael
 vmCvar_t g_autoactivate;
@@ -281,6 +283,8 @@ cvarTable_t gameCvarTable[] = {
 	{ &g_smoothClients, "g_smoothClients", "1", 0, 0, qfalse},
 	{ &pmove_fixed, "pmove_fixed", "0", CVAR_SYSTEMINFO, 0, qfalse},
 	{ &pmove_msec, "pmove_msec", "8", CVAR_SYSTEMINFO, 0, qfalse},
+	{ &g_decoupleFps, "g_decoupleFps", "0", CVAR_ARCHIVE | CVAR_LATCH | CVAR_SERVERINFO, 0, qfalse},
+	{ &g_decoupleSaved, "g_decoupleSaved", "", CVAR_ROM, 0, qfalse},
 
 	{&g_mg42arc, "g_mg42arc", "0", CVAR_TEMP, 0, qfalse},
 
@@ -988,6 +992,71 @@ void G_RemapTeamShaders( void ) {
 
 /*
 =================
+G_InitDecoupleFps
+
+g_decoupleFps 1 runs everyone's movement in fixed DECOUPLE_PMOVE_MSEC
+steps (pmove_fixed 1, pmove_msec 8), so physics no longer depend on the
+client's frame rate. Unpatched clients follow pmove_fixed through
+systeminfo. The cvar is latched, so this runs once per map load or
+map_restart.
+
+Turning it on saves the admin's own pmove_fixed and pmove_msec in
+g_decoupleSaved, and turning it off puts them back; otherwise the
+forced values would stay after the switch is off. While it stays on,
+nothing new is saved.
+=================
+*/
+static void G_SetDecouplePmove( void ) {
+	trap_Cvar_Set( "pmove_fixed", "1" );
+	trap_Cvar_Set( "pmove_msec", va( "%i", DECOUPLE_PMOVE_MSEC ) );
+	trap_Cvar_Update( &pmove_fixed );
+	trap_Cvar_Update( &pmove_msec );
+}
+
+static void G_InitDecoupleFps( void ) {
+	if ( g_decoupleFps.integer ) {
+		if ( !g_decoupleSaved.string[0] ) {
+			trap_Cvar_Set( "g_decoupleSaved", va( "%i %i", pmove_fixed.integer, pmove_msec.integer ) );
+			trap_Cvar_Update( &g_decoupleSaved );
+		}
+		G_SetDecouplePmove();
+		G_Printf( "g_decoupleFps 1: pmove_fixed 1, pmove_msec %i\n", DECOUPLE_PMOVE_MSEC );
+	} else if ( g_decoupleSaved.string[0] ) {
+		const char *saved = g_decoupleSaved.string;
+		const char *msec = strchr( saved, ' ' );
+
+		trap_Cvar_Set( "pmove_fixed", va( "%i", atoi( saved ) ) );
+		trap_Cvar_Set( "pmove_msec", va( "%i", msec ? atoi( msec + 1 ) : DECOUPLE_PMOVE_MSEC ) );
+		trap_Cvar_Set( "g_decoupleSaved", "" );
+		trap_Cvar_Update( &pmove_fixed );
+		trap_Cvar_Update( &pmove_msec );
+		trap_Cvar_Update( &g_decoupleSaved );
+		G_Printf( "g_decoupleFps 0: restored pmove_fixed %i, pmove_msec %i\n",
+				  pmove_fixed.integer, pmove_msec.integer );
+	}
+}
+
+/*
+=================
+G_CheckDecoupleFps
+
+Keep the fixed steps while g_decoupleFps is on, if an admin changes
+pmove_fixed or pmove_msec mid-map.
+=================
+*/
+static void G_CheckDecoupleFps( void ) {
+	if ( !g_decoupleFps.integer ) {
+		return;
+	}
+	if ( pmove_fixed.integer != 1 || pmove_msec.integer != DECOUPLE_PMOVE_MSEC ) {
+		G_SetDecouplePmove();
+		G_Printf( "pmove_fixed and pmove_msec stay 1 and %i while g_decoupleFps is 1\n",
+				  DECOUPLE_PMOVE_MSEC );
+	}
+}
+
+/*
+=================
 G_RegisterCvars
 =================
 */
@@ -1064,6 +1133,8 @@ void G_UpdateCvars( void ) {
 	if ( remapped ) {
 		G_RemapTeamShaders();
 	}
+
+	G_CheckDecoupleFps();
 }
 
 
@@ -1120,6 +1191,7 @@ void G_InitGame( int levelTime, int randomSeed, int restart ) {
 	srand( randomSeed );
 
 	G_RegisterCvars();
+	G_InitDecoupleFps();
 
 	// Xian enforcemaxlives stuff
 	/*
