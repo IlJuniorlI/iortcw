@@ -2435,11 +2435,7 @@ void FireWeapon( gentity_t *ent ) {
 	case WP_PANZERFAUST:
 		ent->client->ps.classWeaponTime = level.time; // JPW NERVE
 		Weapon_RocketLauncher_Fire( ent );
-		if ( ent->client && !( ent->r.svFlags & SVF_CASTAI ) ) {
-			vec3_t forward;
-			AngleVectors( ent->client->ps.viewangles, forward, NULL, NULL );
-			VectorMA( ent->client->ps.velocity, -64, forward, ent->client->ps.velocity );
-		}
+		// the push back is in PM_Weapon, so cgame predicts it
 		break;
 	case WP_GRENADE_LAUNCHER:
 	case WP_GRENADE_PINEAPPLE:
