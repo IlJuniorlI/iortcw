@@ -1893,15 +1893,14 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 		break;
 	case EV_FIRE_WEAPON:
 		// a player looking through binoculars calls artillery: no shot
-		// (FireWeapon), which PM_Weapon marks
-		if ( es->eventParm == FIRE_PARM_ARTILLERY ) {
+		// (FireWeapon), which PM_Weapon marks. An unmarked event, from an
+		// older server, is judged by the firing player's flags in the
+		// state it comes from (the local player's: see
+		// CG_CheckPlayerstateEvents), only those of a snapshot's last
+		// command.
+		if ( es->eventParm == FIRE_PARM_ARTILLERY || ( !es->eventParm && ( es->eFlags & EF_ZOOMING ) ) ) {
 			break;
 		}
-// JPW NERVE
-		if ( cg.snap->ps.eFlags & EF_ZOOMING ) { // to stop airstrike sfx
-			break;
-		}
-// jpw
 	case EV_FIRE_WEAPONB:
 		DEBUGNAME( "EV_FIRE_WEAPON" );
 		CG_FireWeapon( cent );

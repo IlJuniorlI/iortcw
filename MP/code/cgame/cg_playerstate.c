@@ -336,6 +336,9 @@ void CG_CheckPlayerstateEvents( playerState_t *ps, playerState_t *ops ) {
 	}
 
 	cent = &cg.predictedPlayerEntity; // cg_entities[ ps->clientNum ];
+	// the events' handlers read the flags of the state they come from;
+	// the rest of cent is rebuilt before it is drawn
+	cent->currentState.eFlags = ps->eFlags;
 	// go through the predictable events buffer
 	for ( i = ps->eventSequence - MAX_EVENTS ; i < ps->eventSequence ; i++ ) {
 		// if we have a new predictable event
