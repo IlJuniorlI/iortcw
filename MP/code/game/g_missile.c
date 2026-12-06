@@ -995,10 +995,12 @@ void G_RunFlamechunk( gentity_t *ent ) {
 	trace_t tr;
 	float speed, dot;
 
+	// the chunk's direction, which a bounce below reads at any age
+	VectorCopy( ent->s.pos.trDelta, vel );
+	speed = VectorNormalize( vel );
+
 	// Adust the current speed of the chunk
 	if ( level.time - ent->timestamp > 50 ) {
-		VectorCopy( ent->s.pos.trDelta, vel );
-		speed = VectorNormalize( vel );
 		speed -= ( 50.f / 1000.f ) * FLAME_FRICTION_PER_SEC;
 
 		if ( speed < FLAME_MIN_SPEED ) {
