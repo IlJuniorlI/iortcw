@@ -214,6 +214,17 @@ typedef struct {
 	int nextPacketRemainder;
 	int fpsHintShown;                       // server sv_fps the settings were last checked for
 
+	// the cvars the server's rules check (CL_CvarCheck), with the last
+	// answer for each (each new one goes to the server, CL_CvarCheckFrame),
+	// and the flags and text it was worked out from
+	char cvarCheckNames[CVAR_CHECK_MAX][CVAR_CHECK_NAME_LEN];
+	char cvarCheckAnswers[CVAR_CHECK_MAX][CVAR_CHECK_ANSWER_LEN];
+	int cvarCheckFlags[CVAR_CHECK_MAX];
+	char cvarCheckStrings[CVAR_CHECK_MAX][MAX_CVAR_VALUE_STRING];
+	int numCvarChecks;
+	char cvarCheckCmd[MAX_STRING_CHARS];    // answers about changes, to send (CL_CvarCheckFlush)
+	int cvarCheckFlushTime;                 // cls.realtime CL_CvarCheckFlush last sent them
+
 	char		servername[MAX_OSPATH];		// name of server from original connect (used by reconnect)
 	netadr_t serverAddress;
 	int connectTime;                        // for connection retransmits
@@ -640,6 +651,8 @@ void CL_ClearState( void );
 void CL_ReadPackets( void );
 
 void CL_WritePacket( void );
+void CL_ClampMaxPackets( void );
+void CL_ClampPacketDup( void );
 void IN_CenterView( void );
 void IN_Notebook( void );
 void IN_Help( void );
@@ -751,6 +764,9 @@ void CL_CGameRendering( stereoFrame_t stereo );
 void CL_SetCGameTime( void );
 void CL_FirstSnapshot( void );
 void CL_ShaderStateChanged( void );
+void CL_CvarCheck( const char *args );
+void CL_CvarCheckFrame( void );
+void CL_CvarCheckFlush( qboolean force );
 void CL_UpdateLevelHunkUsage( void );
 //
 // cl_ui.c

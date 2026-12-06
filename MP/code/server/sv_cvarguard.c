@@ -31,6 +31,10 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "server.h"
 
+// how often an iortcw client is asked about the cvars the rules check;
+// it also answers by itself when one of them changes
+#define CVAR_CHECK_MSEC         30000
+
 typedef enum {
 	CVAR_RULE_IN,           // a number from low to high
 	CVAR_RULE_OUT,          // a number below low or above high
@@ -55,6 +59,13 @@ typedef struct {
 
 static cvarRule_t svCvarRules[CVAR_CHECK_MAX];
 static int svNumCvarRules;
+static int svCvarRulesVersion;          // changes when the rules do (SV_UpdateCvarRulesVersion)
+
+// the rules as of svCvarRulesVersion, and whether a command has edited
+// them since (SV_UpdateCvarRulesVersion)
+static cvarRule_t svVersionedCvarRules[CVAR_CHECK_MAX];
+static int svNumVersionedCvarRules;
+static qboolean svCvarRulesEdited;
 
 // the rules for rate and snaps, which the server clamps itself
 static const cvarRule_t *svRateRule;
@@ -78,12 +89,60 @@ static cvarRule_t *SV_FindCvarRule( const char *name ) {
 
 /*
 ==================
+SV_SameCvarRule
+
+Whether two rules are the same, comparing names and texts ignoring case
+as they are used (an "is" rule's numbers are kept in order)
+==================
+*/
+static qboolean SV_SameCvarRule( const cvarRule_t *a, const cvarRule_t *b ) {
+	int i;
+
+	if ( Q_stricmp( a->name, b->name ) || a->type != b->type || a->low != b->low || a->high != b->high
+		 || a->numValues != b->numValues || Q_stricmp( a->text, b->text ) ) {
+		return qfalse;
+	}
+	for ( i = 0; i < a->numValues; i++ ) {
+		if ( a->values[i] != b->values[i] ) {
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
+/*
+==================
+SV_FindServerCvarRules
+
+Find the rules the server applies itself
+==================
+*/
+static void SV_FindServerCvarRules( void ) {
+	svRateRule = SV_FindCvarRule( "rate" );
+	svSnapsRule = SV_FindCvarRule( "snaps" );
+}
+
+/*
+==================
 SV_CvarRulesChanged
 ==================
 */
 static void SV_CvarRulesChanged( void ) {
-	svRateRule = SV_FindCvarRule( "rate" );
-	svSnapsRule = SV_FindCvarRule( "snaps" );
+	SV_FindServerCvarRules();
+	svCvarRulesEdited = qtrue;
+}
+
+/*
+==================
+SV_IsClientCvarRule
+
+Whether a rule is for a cvar only the client can tell, which iortcw
+clients are asked about, rather than rate or snaps, which the server
+clamps
+==================
+*/
+static qboolean SV_IsClientCvarRule( const cvarRule_t *rule ) {
+	return rule != svRateRule && rule != svSnapsRule;
 }
 
 /*
@@ -350,7 +409,7 @@ static void SV_Cvar_f( void ) {
 	}
 
 	slot = SV_FindCvarRule( name );
-	if ( slot && !memcmp( slot, &rule, sizeof( rule ) ) ) {
+	if ( slot && SV_SameCvarRule( slot, &rule ) ) {
 		return;     // the same rule again
 	}
 	if ( !slot ) {
@@ -386,6 +445,252 @@ static void SV_CvarClear_f( void ) {
 		svNumCvarRules--;
 	}
 	SV_CvarRulesChanged();
+}
+
+/*
+==================
+SV_IsGuardedClient
+
+Whether the rules check a client (rate and snaps are clamped for every
+one): every one in the game but bots and a listen server's own player. A
+client is in the game once it has sent a move there: map_restart makes
+every connected client active, even one still loading or downloading,
+which can't answer yet. It is out of it again from a map_restart until
+the server takes one of its messages: until its cgame has seen the
+restart (which a full-screen menu holds back) the client sends the old
+map's serverId, and the server ignores what it sends, answers included,
+so it can't be judged as not answering. The client sends those answers
+again, and they count once it is back.
+==================
+*/
+static qboolean SV_IsGuardedClient( const client_t *cl ) {
+	return cl->state == CS_ACTIVE && cl->lastUsercmd.serverTime != 0
+		   && cl->cvarCheck.acceptedServerId == sv.serverId
+		   && cl->netchan.remoteAddress.type != NA_BOT && cl->netchan.remoteAddress.type != NA_LOOPBACK;
+}
+
+/*
+==================
+SV_SameCvarRules
+
+Whether the rules are those of svCvarRulesVersion, in any order
+==================
+*/
+static qboolean SV_SameCvarRules( void ) {
+	const cvarRule_t *rule;
+	int i;
+
+	if ( svNumCvarRules != svNumVersionedCvarRules ) {
+		return qfalse;
+	}
+	for ( i = 0; i < svNumVersionedCvarRules; i++ ) {
+		rule = SV_FindCvarRule( svVersionedCvarRules[i].name );
+		if ( !rule || !SV_SameCvarRule( rule, &svVersionedCvarRules[i] ) ) {
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
+/*
+==================
+SV_UpdateCvarRulesVersion
+
+Start a new version of the rules if commands edited them into something
+different. The commands of a config run together, so only their result
+counts: one that clears the rules, or some of them, and sets the same
+ones again changes nothing, whatever their order or case.
+==================
+*/
+static void SV_UpdateCvarRulesVersion( void ) {
+	if ( !svCvarRulesEdited ) {
+		return;
+	}
+	svCvarRulesEdited = qfalse;
+	if ( SV_SameCvarRules() ) {
+		// a rule cleared and set again went to the end, maybe in another
+		// case: put the rules back as they were, as the clients' answers
+		// are kept in their order
+		Com_Memcpy( svCvarRules, svVersionedCvarRules, sizeof( svCvarRules ) );
+		SV_FindServerCvarRules();
+		return;
+	}
+	Com_Memcpy( svVersionedCvarRules, svCvarRules, sizeof( svVersionedCvarRules ) );
+	svNumVersionedCvarRules = svNumCvarRules;
+	svCvarRulesVersion++;
+}
+
+/*
+==================
+SV_SyncCvarCheck
+
+Forget a client's answers when the rules change, and ask again
+==================
+*/
+static void SV_SyncCvarCheck( client_t *cl ) {
+	cvarCheck_t *check = &cl->cvarCheck;
+
+	SV_UpdateCvarRulesVersion();
+	if ( check->rulesVersion != svCvarRulesVersion ) {
+		Com_Memset( check->answers, 0, sizeof( check->answers ) );
+		check->firstQueryTime = 0;
+		check->nextQueryTime = 0;
+		check->rulesVersion = svCvarRulesVersion;
+	}
+}
+
+/*
+==================
+SV_SendCvarCheck
+
+Ask a client's engine about the cvars the rules check: "cvarcheck new"
+and their names, continued in "cvarcheck more" commands if they don't
+fit in one
+==================
+*/
+static void SV_SendCvarCheck( client_t *cl ) {
+	char cmd[MAX_STRING_CHARS];
+	const cvarRule_t *rule;
+	int i;
+
+	Q_strncpyz( cmd, "cvarcheck new", sizeof( cmd ) );
+	for ( i = 0, rule = svCvarRules; i < svNumCvarRules; i++, rule++ ) {
+		if ( !SV_IsClientCvarRule( rule ) ) {
+			continue;
+		}
+		if ( strlen( cmd ) + 1 + strlen( rule->name ) >= 1000 ) {
+			SV_SendServerCommand( cl, "%s", cmd );
+			Q_strncpyz( cmd, "cvarcheck more", sizeof( cmd ) );
+		}
+		Q_strcat( cmd, sizeof( cmd ), va( " %s", rule->name ) );
+	}
+	SV_SendServerCommand( cl, "%s", cmd );
+}
+
+/*
+==================
+SV_ParseCvarAnswer
+
+Read a client's answer about a cvar (CL_CvarCheckAnswer): "-", or "="
+("+" when the client cut the text), the value and integer its engine
+reads from the cvar, and the cvar's text; qfalse if it is malformed. The
+text goes into messages, so quotes and control characters become '?'.
+==================
+*/
+static qboolean SV_ParseCvarAnswer( const char *s, cvarAnswer_t *answer ) {
+	char number[32];
+	const char *space;
+	char *out, *end;
+	int len;
+
+	Com_Memset( answer, 0, sizeof( *answer ) );
+	if ( !strcmp( s, "-" ) ) {
+		answer->text[0] = '-';
+		return qtrue;
+	}
+	if ( *s != '=' && *s != '+' ) {
+		return qfalse;
+	}
+	answer->text[0] = *s++;
+
+	space = strchr( s, ' ' );
+	len = space ? space - s : 0;
+	if ( len <= 0 || len >= (int)sizeof( number ) ) {
+		return qfalse;
+	}
+	Q_strncpyz( number, s, len + 1 );
+	answer->number = SV_IsNumber( number );
+	answer->value = atof( number );
+
+	s = space + 1;
+	answer->integer = strtol( s, &end, 10 );
+	if ( end == s || *end != ' ' ) {
+		return qfalse;
+	}
+
+	for ( s = end + 1, out = answer->text + 1; *s && out < answer->text + sizeof( answer->text ) - 1; s++ ) {
+		*out++ = ( *s == '"' || (unsigned char)*s < ' ' ) ? '?' : *s;
+	}
+	*out = 0;
+	return qtrue;
+}
+
+/*
+==================
+SV_CvarValues_f
+
+"cvarvalues <name> <answer> ...": a client's engine telling about the
+cvars the rules check, as asked or because they changed (every value
+since it last sent them, in order, with a ";" name, which no rule has,
+between two client frames' answers)
+==================
+*/
+void SV_CvarValues_f( client_t *cl ) {
+	const cvarRule_t *rule;
+	cvarAnswer_t answer;
+	int i;
+
+	SV_SyncCvarCheck( cl );
+	for ( i = 1; i + 1 < Cmd_Argc(); i += 2 ) {
+		rule = SV_FindCvarRule( Cmd_Argv( i ) );
+		if ( rule && SV_IsClientCvarRule( rule ) && SV_ParseCvarAnswer( Cmd_Argv( i + 1 ), &answer ) ) {
+			cl->cvarCheck.answers[rule - svCvarRules] = answer;
+		}
+	}
+}
+
+/*
+==================
+SV_AskAboutCvars
+
+Ask an iortcw client about the cvars the rules check when it enters the
+game, when the rules change, and every CVAR_CHECK_MSEC; tell it when the
+rules no longer name any
+==================
+*/
+static void SV_AskAboutCvars( client_t *cl, int clientRules ) {
+	cvarCheck_t *check = &cl->cvarCheck;
+
+	if ( !( cl->netcaps & NETCAP_CVAR_CHECK ) ) {
+		return;
+	}
+	if ( clientRules && svs.time >= check->nextQueryTime ) {
+		SV_SendCvarCheck( cl );
+		check->watching = qtrue;
+		if ( !check->firstQueryTime ) {
+			check->firstQueryTime = svs.time;
+		}
+		check->nextQueryTime = svs.time + CVAR_CHECK_MSEC;
+	} else if ( !clientRules && check->watching ) {
+		// it can stop watching them
+		SV_SendServerCommand( cl, "cvarcheck new" );
+		check->watching = qfalse;
+	}
+}
+
+/*
+==================
+SV_CvarGuardFrame
+==================
+*/
+void SV_CvarGuardFrame( void ) {
+	client_t *cl;
+	int i, clientRules;
+
+	for ( i = 0, clientRules = 0; i < svNumCvarRules; i++ ) {
+		clientRules += SV_IsClientCvarRule( &svCvarRules[i] );
+	}
+
+	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++ ) {
+		if ( !SV_IsGuardedClient( cl ) ) {
+			// ask again once it is in the game
+			cl->cvarCheck.firstQueryTime = 0;
+			cl->cvarCheck.nextQueryTime = 0;
+			continue;
+		}
+		SV_SyncCvarCheck( cl );
+		SV_AskAboutCvars( cl, clientRules );
+	}
 }
 
 /*

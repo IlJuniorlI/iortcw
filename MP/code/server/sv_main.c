@@ -1488,6 +1488,9 @@ void SV_Frame( int msec ) {
 	// check timeouts
 	SV_CheckTimeouts();
 
+	// ask clients about the cvars the sv_cvar rules check
+	SV_CvarGuardFrame();
+
 	// send messages back to the clients
 	SV_SendClientMessages();
 

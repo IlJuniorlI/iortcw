@@ -1501,6 +1501,8 @@ void SV_UserinfoChanged( client_t *cl ) {
 
 	Q_strncpyz( cl->name, name, sizeof( cl->name ) );
 
+	cl->netcaps = atoi( Info_ValueForKey( cl->userinfo, "cl_netcaps" ) );
+
 	// rate command
 
 	// if the client is on the same subnet as the server and we aren't running an
@@ -1636,6 +1638,7 @@ static ucmd_t ucmds[] = {
 	{"nextdl", SV_NextDownload_f},
 	{"stopdl", SV_StopDownload_f},
 	{"donedl", SV_DoneDownload_f},
+	{"cvarvalues", SV_CvarValues_f},
 
 #ifdef USE_VOIP
 	{"voip", SV_Voip_f},
@@ -1720,7 +1723,9 @@ static qboolean SV_ClientCommand( client_t *cl, msg_t *msg ) {
 	}
 
 	// NERVE - SMF - some server game-only commands we cannot have flood protect
-	if ( !Q_strncmp( "team", s, 4 ) || !Q_strncmp( "setspawnpt", s, 10 ) || !Q_strncmp( "score", s, 5 ) ) {
+	// (nor answers about cvars, which the engine sends by itself)
+	if ( !Q_strncmp( "team", s, 4 ) || !Q_strncmp( "setspawnpt", s, 10 ) || !Q_strncmp( "score", s, 5 )
+		 || !Q_strncmp( "cvarvalues ", s, 11 ) ) {
 //		Com_DPrintf( "Skipping flood protection for: %s\n", s );
 		floodprotect = qfalse;
 	}
@@ -2096,6 +2101,8 @@ void SV_ExecuteClientMessage( client_t *cl, msg_t *msg ) {
 		}
 		return;
 	}
+	// it may count as in the game for the cvar rules (SV_IsGuardedClient)
+	cl->cvarCheck.acceptedServerId = sv.serverId;
 
 	// this client has acknowledged the new gamestate so it's
 	// safe to start sending it the real time again

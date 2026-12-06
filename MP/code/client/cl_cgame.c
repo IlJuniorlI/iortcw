@@ -279,6 +279,281 @@ void CL_ConfigstringModified( void ) {
 
 
 /*
+====================
+CL_CvarCheckRefused
+
+Whether a cvar isn't for servers to see: one that doesn't exist, that the
+engine or a mod didn't register (the player's own), that can't be set
+(read-only system details) or is protected (paths), one named like a
+password, CD key, address, device or user name, or one of a few others
+holding paths or addresses
+====================
+*/
+static qboolean CL_CvarCheckRefused( const char *name, int flags ) {
+	static const char *const words[] = { "password", "cdkey", "address", "device", "username" };
+	static const char *const names[] = { "g_banIPs", "com_pipefile", "cl_timedemoLog" };
+	int i;
+
+	if ( ( flags & ( CVAR_NONEXISTENT | CVAR_USER_CREATED | CVAR_PROTECTED | CVAR_ROM ) )
+		 || !Q_stricmpn( name, "net_", 4 ) ) {
+		return qtrue;
+	}
+	for ( i = 0; i < (int)ARRAY_LEN( words ); i++ ) {
+		if ( Q_stristr( name, words[i] ) ) {
+			return qtrue;
+		}
+	}
+	for ( i = 0; i < (int)ARRAY_LEN( names ); i++ ) {
+		if ( !Q_stricmp( name, names[i] ) ) {
+			return qtrue;
+		}
+	}
+	return qfalse;
+}
+
+/*
+====================
+CL_CvarCheckAnswer
+
+What a server's cvar rules may learn of a cvar: "-" when it is refused
+(CL_CvarCheckRefused); else "=" ("+" when the text is cut to
+CVAR_CHECK_VALUE_LEN - 1 characters), the value and integer the engine
+reads from it, and its text, with characters that can't travel in a
+command (quotes, control characters, '%', bytes above 126) as '?'
+====================
+*/
+static void CL_CvarCheckAnswer( const char *name, int flags, const char *string, char *answer, int size ) {
+	char text[CVAR_CHECK_VALUE_LEN];
+	const char *s;
+	char *out;
+
+	if ( CL_CvarCheckRefused( name, flags ) ) {
+		Q_strncpyz( answer, "-", size );
+		return;
+	}
+
+	for ( s = string, out = text; *s && out < text + sizeof( text ) - 1; s++ ) {
+		*out++ = ( *s == '"' || *s == '%' || (unsigned char)*s < ' ' || (unsigned char)*s > '~' ) ? '?' : *s;
+	}
+	*out = 0;
+	Com_sprintf( answer, size, "%c%.9g %i %s", *s ? '+' : '=', Cvar_VariableValue( name ),
+				 Cvar_VariableIntegerValue( name ), text );
+}
+
+/*
+====================
+CL_CvarCheckUpdate
+
+Work out the answer for watched cvar i again if its flags or text
+changed; whether the answer changed
+====================
+*/
+static qboolean CL_CvarCheckUpdate( int i ) {
+	const char *name = clc.cvarCheckNames[i];
+	const char *string;
+	int flags;
+	char answer[CVAR_CHECK_ANSWER_LEN];
+
+	// the client keeps these to what it sends by only as it sends: do it
+	// first, so that a value it never sends by (cl_maxpackets 200, 125 by
+	// the next packet) isn't reported; cl_maxpackets also where the client
+	// sends every frame instead (cl_lanForcePackets) and wouldn't, as the
+	// value changes nothing there
+	if ( !Q_stricmp( name, "cl_maxpackets" ) ) {
+		CL_ClampMaxPackets();
+	} else if ( !Q_stricmp( name, "cl_packetdup" ) ) {
+		CL_ClampPacketDup();
+	}
+	string = Cvar_VariableString( name );
+	flags = Cvar_Flags( name ) & ~CVAR_MODIFIED;
+
+	if ( flags == clc.cvarCheckFlags[i] && !strcmp( string, clc.cvarCheckStrings[i] ) ) {
+		return qfalse;
+	}
+	clc.cvarCheckFlags[i] = flags;
+	Q_strncpyz( clc.cvarCheckStrings[i], string, sizeof( clc.cvarCheckStrings[i] ) );
+
+	CL_CvarCheckAnswer( name, flags, string, answer, sizeof( answer ) );
+	if ( !strcmp( answer, clc.cvarCheckAnswers[i] ) ) {
+		return qfalse;
+	}
+	Q_strncpyz( clc.cvarCheckAnswers[i], answer, sizeof( clc.cvarCheckAnswers[i] ) );
+	return qtrue;
+}
+
+/*
+====================
+CL_CvarCheckSend
+
+Add one cvar's answer to a "cvarvalues" command being built in cmd
+(empty to start one), sending the command first if the answer wouldn't
+fit; a NULL name sends what there is
+====================
+*/
+static void CL_CvarCheckSend( char *cmd, int size, const char *name, const char *answer ) {
+	const char *add = name ? va( " %s \"%s\"", name, answer ) : "";
+
+	if ( *cmd && ( !name || strlen( cmd ) + strlen( add ) >= 1000 ) ) {
+		CL_AddReliableCommand( cmd, qfalse );
+		*cmd = 0;
+	}
+	if ( name ) {
+		if ( !*cmd ) {
+			Q_strncpyz( cmd, "cvarvalues", size );
+		}
+		Q_strcat( cmd, size, add );
+	}
+}
+
+// answers about changed cvars go out at most this often, all of them in
+// order, so that their commands can't use up the reliable command slots
+#define CVAR_CHECK_FLUSH_MSEC   50
+
+/*
+====================
+CL_CvarCheckFlush
+
+Send the answers about changed cvars noted since the last time
+(CL_CvarCheckFrame), as the next packet goes out (CL_SendCmd), or the
+first one CVAR_CHECK_FLUSH_MSEC after the last time when they come
+faster: all of them, in order, in one command, or a few if they don't
+fit in one. force sends them at once (CL_CvarCheck).
+====================
+*/
+void CL_CvarCheckFlush( qboolean force ) {
+	if ( !clc.cvarCheckCmd[0] || ( !force && cls.realtime - clc.cvarCheckFlushTime < CVAR_CHECK_FLUSH_MSEC ) ) {
+		return;
+	}
+	CL_CvarCheckSend( clc.cvarCheckCmd, sizeof( clc.cvarCheckCmd ), NULL, NULL );
+	clc.cvarCheckFlushTime = cls.realtime;
+}
+
+/*
+====================
+CL_CvarCheckWord
+
+The next word of a "cvarcheck" command into word, cut to size - 1
+characters; its full length goes in len. Returns where it ended.
+====================
+*/
+static const char *CL_CvarCheckWord( const char *s, char *word, int size, int *len ) {
+	while ( *s == ' ' ) {
+		s++;
+	}
+	for ( *len = 0; *s && *s != ' '; s++, ( *len )++ ) {
+		if ( *len < size - 1 ) {
+			word[*len] = *s;
+		}
+	}
+	word[MIN( *len, size - 1 )] = 0;
+	return s;
+}
+
+/*
+====================
+CL_CvarCheck
+
+A server's "cvarcheck new|more <name> ..." (args: what follows
+"cvarcheck "), handled as it arrives (CL_ParseCommandString): its cvar
+rules check these cvars. Answer about each one ("cvarvalues <name>
+<answer> ...", CL_CvarCheckAnswer), and keep watching them
+(CL_CvarCheckFrame). "new" starts a new list, which may be empty; "more"
+continues one too long for a single command. Names are letters, digits
+and '_', as the server allows.
+====================
+*/
+void CL_CvarCheck( const char *args ) {
+	char cmd[MAX_STRING_CHARS];
+	char name[CVAR_CHECK_NAME_LEN];
+	const char *s;
+	int j, len;
+
+	CL_CvarCheckFlush( qtrue );     // answers about earlier changes go first
+
+	args = CL_CvarCheckWord( args, name, sizeof( name ), &len );
+	if ( !Q_stricmp( name, "new" ) ) {
+		clc.numCvarChecks = 0;
+	}
+
+	cmd[0] = 0;
+	for ( ;; ) {
+		args = CL_CvarCheckWord( args, name, sizeof( name ), &len );
+		if ( !len ) {
+			break;
+		}
+		for ( s = name; *s && ( isalnum( (unsigned char)*s ) || *s == '_' ); s++ ) {
+		}
+		if ( len >= CVAR_CHECK_NAME_LEN || *s ) {
+			continue;
+		}
+
+		for ( j = 0; j < clc.numCvarChecks; j++ ) {
+			if ( !Q_stricmp( clc.cvarCheckNames[j], name ) ) {
+				break;
+			}
+		}
+		if ( j == clc.numCvarChecks ) {
+			if ( j == CVAR_CHECK_MAX ) {
+				continue;
+			}
+			Q_strncpyz( clc.cvarCheckNames[j], name, sizeof( clc.cvarCheckNames[j] ) );
+			clc.cvarCheckFlags[j] = -1;     // work it out
+			clc.cvarCheckAnswers[j][0] = 0;
+			clc.numCvarChecks++;
+		}
+		CL_CvarCheckUpdate( j );
+		CL_CvarCheckSend( cmd, sizeof( cmd ), name, clc.cvarCheckAnswers[j] );
+	}
+	CL_CvarCheckSend( cmd, sizeof( cmd ), NULL, NULL );
+}
+
+/*
+====================
+CL_CvarCheckFrame
+
+Note the new answer for each cvar the server checks whose answer changed
+this frame, to send (CL_CvarCheckFlush): the server hears of every value
+one takes, in order, so that even a bind that changes one for a moment
+is seen. From CA_PRIMED on, as the frame after a vid_restart builds a
+movement command too.
+====================
+*/
+void CL_CvarCheckFrame( void ) {
+	int changed[CVAR_CHECK_MAX];
+	int i, n = 0, len = 0;
+
+	if ( clc.state < CA_PRIMED || clc.demoplaying ) {
+		return;
+	}
+
+	for ( i = 0; i < clc.numCvarChecks; i++ ) {
+		if ( CL_CvarCheckUpdate( i ) ) {
+			changed[n++] = i;
+			len += strlen( clc.cvarCheckNames[i] ) + strlen( clc.cvarCheckAnswers[i] ) + 4;   // ' name "answer"'
+		}
+	}
+
+	if ( !n ) {
+		return;
+	}
+
+	// a frame's answers in one command where they fit, after a ";" (with
+	// an empty answer) that ends the frame before's: the server judges
+	// there, so it judges the values the client held at the end of each
+	// frame, never some of a frame's answers without the rest
+	if ( clc.cvarCheckCmd[0] && strlen( clc.cvarCheckCmd ) + 5 + len >= 1000 ) {   // ' ; ""'
+		CL_CvarCheckSend( clc.cvarCheckCmd, sizeof( clc.cvarCheckCmd ), NULL, NULL );
+	}
+	if ( clc.cvarCheckCmd[0] ) {
+		CL_CvarCheckSend( clc.cvarCheckCmd, sizeof( clc.cvarCheckCmd ), ";", "" );
+	}
+	for ( i = 0; i < n; i++ ) {
+		CL_CvarCheckSend( clc.cvarCheckCmd, sizeof( clc.cvarCheckCmd ), clc.cvarCheckNames[changed[i]],
+						  clc.cvarCheckAnswers[changed[i]] );
+	}
+}
+
+/*
 ===================
 CL_GetServerCommand
 
@@ -368,6 +643,12 @@ rescan:
 		Cmd_TokenizeString( s );
 		memset( cl.cmds, 0, sizeof( cl.cmds ) );
 		return qtrue;
+	}
+
+	// the server's cvar rules ask about our cvars: CL_ParseCommandString
+	// answered as it arrived, and cgame never sees the question
+	if ( !strcmp( cmd, "cvarcheck" ) ) {
+		return qfalse;
 	}
 
 	if ( !strcmp( cmd, "popup" ) ) { // direct server to client popup request, bypassing cgame

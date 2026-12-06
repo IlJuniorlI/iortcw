@@ -3251,6 +3251,9 @@ void CL_Frame( int msec ) {
 	// drop the connection
 	CL_CheckTimeout();
 
+	// answer again for any cvar the server's rules check that changed
+	CL_CvarCheckFrame();
+
 	// send intentions now
 	CL_SendCmd();
 

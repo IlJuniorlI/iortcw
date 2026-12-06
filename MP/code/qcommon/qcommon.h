@@ -148,8 +148,11 @@ NET
 // NETCAP_HIGH_FPS: made for sv_fps above 20 (a server's per-map sv_fps,
 // snapshot schedule and rate accounting; a client's steady packet
 // schedule and clock drift per 50 ms of snapshot time).
+// NETCAP_CVAR_CHECK: a client's engine answers a server's questions about
+// the cvars its sv_cvar rules check ("cvarcheck", "cvarvalues").
 #define NETCAP_HIGH_FPS         1
-#define NETCAPS                 "1"     // the bits above, as the cvar value
+#define NETCAP_CVAR_CHECK       2
+#define NETCAPS                 "3"     // the bits above, as the cvar value
 
 // a server's cvar rules (sv_cvar) name at most CVAR_CHECK_MAX cvars, each
 // name shorter than CVAR_CHECK_NAME_LEN, and compare values of up to
@@ -157,6 +160,11 @@ NET
 #define CVAR_CHECK_MAX          64
 #define CVAR_CHECK_NAME_LEN     32
 #define CVAR_CHECK_VALUE_LEN    64
+
+// a client's answer about a cvar: "=" ("+" when the text was cut to
+// CVAR_CHECK_VALUE_LEN - 1 characters), the value and integer its engine
+// reads from the cvar, and the text, as in "=0.00499999989 0 0.005"
+#define CVAR_CHECK_ANSWER_LEN   ( CVAR_CHECK_VALUE_LEN + 32 )
 
 #define  MAX_SNAPSHOT_ENTITIES  256
 

@@ -749,11 +749,13 @@ void CL_ParseGamestate( msg_t *msg ) {
 	if ( FS_ConditionalRestart( clc.checksumFeed, qfalse ) ) {
 		// restarting the game cleared cls, so cls.realtime counts from 0
 		// again: restart the connection times taken from it, or the next
-		// packet waits until the clock passes the last one's time
+		// packet (and the next answers about changed cvars) waits until
+		// the clock passes the last one's time
 		clc.lastPacketSentTime = -9999;
 		clc.lastPacketTime = cls.realtime;
 		clc.nextPacketTime = 0;
 		clc.nextPacketRemainder = 0;
+		clc.cvarCheckFlushTime = -9999;
 	}
 
 	// after the restart, which runs the config of a new game dir
@@ -1057,6 +1059,12 @@ void CL_ParseCommandString( msg_t *msg ) {
 
 	index = seq & ( MAX_RELIABLE_COMMANDS - 1 );
 	Q_strncpyz( clc.serverCommands[ index ], s, sizeof( clc.serverCommands[ index ] ) );
+
+	// the server's cvar rules ask about our cvars: answer at once, even
+	// while cgame isn't fetching commands (CL_GetServerCommand hides it)
+	if ( !clc.demoplaying && !Q_strncmp( s, "cvarcheck ", 10 ) ) {
+		CL_CvarCheck( s + 10 );
+	}
 }
 
 

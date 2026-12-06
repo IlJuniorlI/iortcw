@@ -169,6 +169,27 @@ typedef struct {
 	int bytesIn;                        // with UDP/IP headers
 } netStats_t;
 
+// what a client's engine said about one cvar (CL_CvarCheckAnswer)
+typedef struct {
+	char text[CVAR_CHECK_VALUE_LEN + 1];    // "=" and the cvar's text ("+" if the client cut it),
+											// "-" if missing or refused, "" if not answered yet
+	qboolean number;                        // value is a plain finite number
+	float value;                            // what the client's engine reads from the cvar
+	int integer;
+} cvarAnswer_t;
+
+// what a client's engine said about the cvars the sv_cvar rules check
+typedef struct {
+	int rulesVersion;                   // the rules the answers are for
+	cvarAnswer_t answers[CVAR_CHECK_MAX];   // by rule
+	int firstQueryTime;                 // svs.time it was first asked about these rules since it
+										// last entered the game, 0 if not yet
+	int nextQueryTime;                  // svs.time to ask again
+	qboolean watching;                  // asked about cvars, which its engine keeps watching
+	int acceptedServerId;               // sv.serverId when the server last took one of its
+										// messages (SV_ExecuteClientMessage)
+} cvarCheck_t;
+
 typedef struct client_s {
 	clientState_t state;
 	char userinfo[MAX_INFO_STRING];                 // name, etc
@@ -224,6 +245,8 @@ typedef struct client_s {
 	int snapshotMsec;                   // requests a snapshot every snapshotMsec unless rate choked
 	netStats_t netStats;                // counting since svs.netStatsTime
 	netStats_t netStatsLast;            // the last complete netstats window
+	int netcaps;                        // userinfo cl_netcaps (NETCAP_*)
+	cvarCheck_t cvarCheck;
 	int pureAuthentic;
 	qboolean gotCP;  // TTimo - additional flag to distinguish between a bad pure checksum, and no cp command at all
 	netchan_t netchan;
@@ -480,6 +503,8 @@ void SV_NetStatsReceived( client_t *client, int size );
 void SV_InitCvarGuard( void );
 int SV_ClampRate( int rate );
 int SV_ClampSnaps( int snaps );
+void SV_CvarValues_f( client_t *cl );
+void SV_CvarGuardFrame( void );
 
 //
 // sv_init.c

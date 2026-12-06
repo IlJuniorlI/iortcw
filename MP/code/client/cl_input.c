@@ -848,6 +848,36 @@ static int CL_NewCommandCount( void ) {
 
 /*
 =================
+CL_ClampMaxPackets
+
+Keep cl_maxpackets to the rates the client sends at
+=================
+*/
+void CL_ClampMaxPackets( void ) {
+	if ( cl_maxpackets->integer < 25 ) {
+		Cvar_Set( "cl_maxpackets", "25" );
+	} else if ( cl_maxpackets->integer > 125 ) {
+		Cvar_Set( "cl_maxpackets", "125" );
+	}
+}
+
+/*
+=================
+CL_ClampPacketDup
+
+Keep cl_packetdup to the copies CL_WritePacket sends
+=================
+*/
+void CL_ClampPacketDup( void ) {
+	if ( cl_packetdup->integer < 0 ) {
+		Cvar_Set( "cl_packetdup", "0" );
+	} else if ( cl_packetdup->integer > 5 ) {
+		Cvar_Set( "cl_packetdup", "5" );
+	}
+}
+
+/*
+=================
 CL_ReadyToSendPacket
 
 Returns qfalse if we are over the maxpackets limit
@@ -889,11 +919,7 @@ qboolean CL_ReadyToSendPacket( void ) {
 	}
 
 	// check for exceeding cl_maxpackets
-	if ( cl_maxpackets->integer < 25 ) {
-		Cvar_Set( "cl_maxpackets", "25" );
-	} else if ( cl_maxpackets->integer > 125 ) {
-		Cvar_Set( "cl_maxpackets", "125" );
-	}
+	CL_ClampMaxPackets();
 	// A packet carries at most MAX_PACKET_USERCMDS commands, and servers
 	// reject more, so send as soon as that many new ones are waiting,
 	// however early: above 800 fps at cl_maxpackets 25, the oldest would
@@ -982,11 +1008,7 @@ void CL_WritePacket( void ) {
 	// we want to send all the usercmds that were generated in the last
 	// few packet, so even if a couple packets are dropped in a row,
 	// all the cmds will make it to the server
-	if ( cl_packetdup->integer < 0 ) {
-		Cvar_Set( "cl_packetdup", "0" );
-	} else if ( cl_packetdup->integer > 5 ) {
-		Cvar_Set( "cl_packetdup", "5" );
-	}
+	CL_ClampPacketDup();
 	oldPacketNum = ( clc.netchan.outgoingSequence - 1 - cl_packetdup->integer ) & OUT_PACKET_MASK;
 	count = cl.cmdNumber - cl.outPackets[ oldPacketNum ].p_cmdNumber;
 	if ( count > MAX_PACKET_USERCMDS ) {
@@ -1129,6 +1151,8 @@ void CL_SendCmd( void ) {
 		return;
 	}
 
+	// answers about changed cvars the server checks
+	CL_CvarCheckFlush( qfalse );
 	CL_WritePacket();
 }
 
