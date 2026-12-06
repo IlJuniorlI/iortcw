@@ -3420,7 +3420,9 @@ void PM_UpdateViewAngles( playerState_t *ps, usercmd_t *cmd, void( trace ) ( tra
 		ps->viewangles[i] = SHORT2ANGLE( temp );
 	}
 
-	if ( ps->eFlags & EF_MG42_ACTIVE ) {
+	// the MG42 limits come from pm, which only Pmove sets: cgame also
+	// calls this when it doesn't predict, before any Pmove has run
+	if ( ( ps->eFlags & EF_MG42_ACTIVE ) && pm ) {
 		float yaw, oldYaw;
 		float degsSec = MG42_YAWSPEED;
 		float arcMin, arcMax, arcDiff;
