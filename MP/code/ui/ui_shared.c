@@ -2378,26 +2378,76 @@ int Item_Multi_CountSettings( itemDef_t *item ) {
 	return multiPtr->count;
 }
 
+/*
+==================
+Item_Multi_FindValue
+
+The entry of a number list for value, or -1 if there is none.
+
+The retail "Connection Type" lists stop at rate 25000 (LAN/CABLE/xDSL),
+below the default rate of 90000. So for rate, a value with no entry of
+its own shows the highest entry below it, as LAN/CABLE/xDSL for 90000,
+instead of a blank. Picking LAN/CABLE/xDSL sets 90000
+(Item_Multi_PickValue).
+==================
+*/
+static int Item_Multi_FindValue( itemDef_t *item, float value ) {
+	multiDef_t *multiPtr = (multiDef_t*)item->typeData;
+	int i, best = -1;
+
+	for ( i = 0; i < multiPtr->count; i++ ) {
+		if ( multiPtr->cvarValue[i] == value ) {
+			return i;
+		}
+	}
+
+	if ( item->cvar && !Q_stricmp( item->cvar, "rate" ) ) {
+		for ( i = 0; i < multiPtr->count; i++ ) {
+			if ( multiPtr->cvarValue[i] <= value &&
+				( best < 0 || multiPtr->cvarValue[i] > multiPtr->cvarValue[best] ) ) {
+				best = i;
+			}
+		}
+	}
+	return best;
+}
+
+/*
+==================
+Item_Multi_PickValue
+
+The value to set when entry i of a number list is picked. The retail
+"Connection Type" lists offer rate 25000 for LAN/CABLE/xDSL; picking it
+sets the default rate, 90000, which the list shows as that entry. The
+in-game System menu's list runs no script after a pick, so this can't
+be left to ui_setRate.
+==================
+*/
+static float Item_Multi_PickValue( itemDef_t *item, int i ) {
+	multiDef_t *multiPtr = (multiDef_t*)item->typeData;
+
+	if ( multiPtr->cvarValue[i] == 25000 && !Q_stricmp( item->cvar, "rate" ) ) {
+		return 90000;
+	}
+	return multiPtr->cvarValue[i];
+}
+
 int Item_Multi_FindCvarByValue( itemDef_t *item ) {
 	char buff[1024];
-	float value = 0;
 	int i;
 	multiDef_t *multiPtr = (multiDef_t*)item->typeData;
 	if ( multiPtr ) {
 		if ( multiPtr->strDef ) {
 			DC->getCVarString( item->cvar, buff, sizeof( buff ) );
-		} else {
-			value = DC->getCVarValue( item->cvar );
-		}
-		for ( i = 0; i < multiPtr->count; i++ ) {
-			if ( multiPtr->strDef ) {
+			for ( i = 0; i < multiPtr->count; i++ ) {
 				if ( Q_stricmp( buff, multiPtr->cvarStr[i] ) == 0 ) {
 					return i;
 				}
-			} else {
-				if ( multiPtr->cvarValue[i] == value ) {
-					return i;
-				}
+			}
+		} else {
+			i = Item_Multi_FindValue( item, DC->getCVarValue( item->cvar ) );
+			if ( i >= 0 ) {
+				return i;
 			}
 		}
 	}
@@ -2406,24 +2456,20 @@ int Item_Multi_FindCvarByValue( itemDef_t *item ) {
 
 const char *Item_Multi_Setting( itemDef_t *item ) {
 	char buff[1024];
-	float value = 0;
 	int i;
 	multiDef_t *multiPtr = (multiDef_t*)item->typeData;
 	if ( multiPtr ) {
 		if ( multiPtr->strDef ) {
 			DC->getCVarString( item->cvar, buff, sizeof( buff ) );
-		} else {
-			value = DC->getCVarValue( item->cvar );
-		}
-		for ( i = 0; i < multiPtr->count; i++ ) {
-			if ( multiPtr->strDef ) {
+			for ( i = 0; i < multiPtr->count; i++ ) {
 				if ( Q_stricmp( buff, multiPtr->cvarStr[i] ) == 0 ) {
 					return multiPtr->cvarList[i];
 				}
-			} else {
-				if ( multiPtr->cvarValue[i] == value ) {
-					return multiPtr->cvarList[i];
-				}
+			}
+		} else {
+			i = Item_Multi_FindValue( item, DC->getCVarValue( item->cvar ) );
+			if ( i >= 0 ) {
+				return multiPtr->cvarList[i];
 			}
 		}
 	}
@@ -2453,7 +2499,7 @@ qboolean Item_Multi_HandleKey( itemDef_t *item, int key ) {
 				if ( multiPtr->strDef ) {
 					DC->setCVar( item->cvar, multiPtr->cvarStr[current] );
 				} else {
-					float value = multiPtr->cvarValue[current];
+					float value = Item_Multi_PickValue( item, current );
 					if ( ( (float)( (int) value ) ) == value ) {
 						DC->setCVar( item->cvar, va( "%i", (int) value ) );
 					} else {
