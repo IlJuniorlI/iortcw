@@ -980,6 +980,7 @@ void SV_PacketEvent( netadr_t from, msg_t *msg ) {
 
 		// make sure it is a valid, in sequence packet
 		if ( SV_Netchan_Process( cl, msg ) ) {
+			cl->netStats.packetsAccepted++;
 			// zombie clients still need to do the Netchan_Process
 			// to make sure they don't need to retransmit the final
 			// reliable message, but they don't do any other processing
@@ -1019,6 +1020,8 @@ static void SV_UpdateNetStats( void )
 
 	svs.netStatsMsec = elapsed;
 	svs.netStatsTime = svs.time;
+
+	SV_CvarGuardNetStats( elapsed );
 }
 
 /*
@@ -1488,7 +1491,8 @@ void SV_Frame( int msec ) {
 	// check timeouts
 	SV_CheckTimeouts();
 
-	// ask clients about the cvars the sv_cvar rules check
+	// ask clients about the cvars the sv_cvar rules check, and warn or
+	// kick those that break them
 	SV_CvarGuardFrame();
 
 	// send messages back to the clients

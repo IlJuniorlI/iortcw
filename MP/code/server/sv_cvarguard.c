@@ -34,6 +34,17 @@ If you have questions concerning this license or the applicable additional terms
 // how often an iortcw client is asked about the cvars the rules check;
 // it also answers by itself when one of them changes
 #define CVAR_CHECK_MSEC         30000
+// how often a player breaking the rules is warned and asked again
+#define CVAR_WARNING_MSEC       5000
+// a client that hasn't answered this long after it was first asked
+// breaks the rules
+#define CVAR_ANSWER_MSEC        10000
+// a client that sends nothing for longer has stalled: its packet rate
+// isn't measured for the window (SV_CvarGuardNetStats)
+#define CVAR_STALL_MSEC         1000
+
+static cvar_t *sv_cvarGrace;            // seconds to fix a broken rule before the kick
+static cvar_t *sv_cvarUnchecked;        // clients that can't answer may play
 
 typedef enum {
 	CVAR_RULE_IN,           // a number from low to high
@@ -70,6 +81,13 @@ static qboolean svCvarRulesEdited;
 // the rules for rate and snaps, which the server clamps itself
 static const cvarRule_t *svRateRule;
 static const cvarRule_t *svSnapsRule;
+
+// the rule for cl_maxpackets, if it sets a minimum the server can
+// measure (SV_CvarGuardNetStats): an "in" or "is" rule whose lowest
+// number is above 0
+static const cvarRule_t *svMaxPacketsRule;
+
+static void SV_WarnOrKick( client_t *cl );
 
 /*
 ==================
@@ -120,6 +138,11 @@ Find the rules the server applies itself
 static void SV_FindServerCvarRules( void ) {
 	svRateRule = SV_FindCvarRule( "rate" );
 	svSnapsRule = SV_FindCvarRule( "snaps" );
+	svMaxPacketsRule = SV_FindCvarRule( "cl_maxpackets" );
+	if ( svMaxPacketsRule && ( ( svMaxPacketsRule->type != CVAR_RULE_IN && svMaxPacketsRule->type != CVAR_RULE_IS )
+							   || svMaxPacketsRule->low <= 0 ) ) {
+		svMaxPacketsRule = NULL;
+	}
 }
 
 /*
@@ -524,7 +547,10 @@ static void SV_UpdateCvarRulesVersion( void ) {
 ==================
 SV_SyncCvarCheck
 
-Forget a client's answers when the rules change, and ask again
+Forget a client's answers when the rules change, and ask again; its
+grace starts afresh, and what it broke of the old rules is over,
+uncharged, which it is told if it was last told it breaks them (breaking
+the new ones warns anew), as is the server console
 ==================
 */
 static void SV_SyncCvarCheck( client_t *cl ) {
@@ -536,6 +562,18 @@ static void SV_SyncCvarCheck( client_t *cl ) {
 		check->firstQueryTime = 0;
 		check->nextQueryTime = 0;
 		check->rulesVersion = svCvarRulesVersion;
+		check->usedMsec = 0;
+		check->lowPacketWindows = 0;    // counted against the old cl_maxpackets rule
+		if ( check->violationTime || check->loggedViolation ) {
+			Com_Printf( "The cvar rules changed: %s" S_COLOR_WHITE " starts afresh\n", cl->name );
+		}
+		if ( check->violationTime || check->warnedViolation ) {
+			check->violationTime = 0;
+			SV_SendServerCommand( cl, "cp \"^2The server's cvar rules changed\n\"" );
+			SV_SendServerCommand( cl, "print \"The server's cvar rules changed, so you start afresh.\n\"" );
+		}
+		check->warnedViolation = qfalse;
+		check->loggedViolation = qfalse;
 	}
 }
 
@@ -628,14 +666,404 @@ between two client frames' answers)
 void SV_CvarValues_f( client_t *cl ) {
 	const cvarRule_t *rule;
 	cvarAnswer_t answer;
+	qboolean fresh = qfalse;    // answers taken since the last judgment
 	int i;
 
 	SV_SyncCvarCheck( cl );
 	for ( i = 1; i + 1 < Cmd_Argc(); i += 2 ) {
+		if ( !strcmp( Cmd_Argv( i ), ";" ) ) {
+			// the end of a client frame: judge the values the client held
+			// then, before the next frame's replace them, so that even a
+			// value held for a single frame counts (if none came since the
+			// last judgment, it would come out the same)
+			if ( fresh ) {
+				SV_WarnOrKick( cl );
+				if ( cl->state == CS_ZOMBIE ) {
+					return;     // kicked
+				}
+				fresh = qfalse;
+			}
+			continue;
+		}
 		rule = SV_FindCvarRule( Cmd_Argv( i ) );
 		if ( rule && SV_IsClientCvarRule( rule ) && SV_ParseCvarAnswer( Cmd_Argv( i + 1 ), &answer ) ) {
 			cl->cvarCheck.answers[rule - svCvarRules] = answer;
+			fresh = qtrue;
 		}
+	}
+
+	// at once, so that a rule broken only between two server frames is seen
+	SV_WarnOrKick( cl );
+}
+
+/*
+==================
+SV_CvarRuleText
+
+What a rule allows, for messages: "-50 to 0", "125 or 250"
+==================
+*/
+static const char *SV_CvarRuleText( const cvarRule_t *rule ) {
+	static char text[256];
+	char number[32];
+	int i;
+
+	switch ( rule->type ) {
+	case CVAR_RULE_IN:
+		if ( rule->low == rule->high ) {
+			return va( "%g", rule->low );
+		}
+		return va( "%g to %g", rule->low, rule->high );
+	case CVAR_RULE_OUT:
+		if ( rule->low == rule->high ) {
+			return va( "not %g", rule->low );
+		}
+		return va( "not %g to %g", rule->low, rule->high );
+	case CVAR_RULE_IS:
+		text[0] = 0;
+		for ( i = 0; i < rule->numValues; i++ ) {
+			Com_sprintf( number, sizeof( number ), "%s%g", !i ? "" : i < rule->numValues - 1 ? ", " : " or ",
+						 rule->values[i] );
+			Q_strcat( text, sizeof( text ), number );
+		}
+		return text;
+	case CVAR_RULE_INCLUDE:
+		return va( "containing %s", rule->text );
+	default:
+		return va( "not containing %s", rule->text );
+	}
+}
+
+/*
+==================
+SV_CvarAnswerText
+
+A client's answer about a cvar ("=" or "+"), for messages
+==================
+*/
+static const char *SV_CvarAnswerText( const cvarAnswer_t *answer ) {
+	if ( !answer->text[1] ) {
+		return "(empty)";
+	}
+	return va( "%s%s", answer->text + 1, answer->text[0] == '+' ? "..." : "" );
+}
+
+/*
+==================
+SV_CvarRuleBroken
+
+Whether a client's answer ("=" or "+") breaks a rule. A number must keep
+it both as the float and as the integer the client's engine reads from
+the cvar (the game reads some cvars one way, some the other): for "in"
+the integer must be within the range rounded outwards, so "1000e-1"
+breaks "in 43 125"; for "out" it must be outside the range too, but only
+when both ends are whole numbers, since ends with a fraction are for a
+cvar read as a float, whose integer means nothing (m_pitch 0.022 reads
+as 0, inside "out -0.015 0.015"); for "is" the float must equal one of
+the numbers, and the integer that number rounded either way. One that
+isn't a plain finite number breaks it. Text is compared ignoring
+case; text the client cut breaks an exclude rule, and an include rule
+whose text isn't in the part it sent, since the rest can't be checked.
+==================
+*/
+static qboolean SV_CvarRuleBroken( const cvarRule_t *rule, const cvarAnswer_t *answer ) {
+	const char *text = answer->text + 1;
+	int i;
+
+	switch ( rule->type ) {
+	case CVAR_RULE_IN:
+		return !answer->number || !( answer->value >= rule->low && answer->value <= rule->high )
+			   || answer->integer < floor( rule->low ) || answer->integer > ceil( rule->high );
+	case CVAR_RULE_OUT:
+		return !answer->number || ( answer->value >= rule->low && answer->value <= rule->high )
+			   || ( rule->low == floor( rule->low ) && rule->high == floor( rule->high )
+					&& answer->integer >= rule->low && answer->integer <= rule->high );
+	case CVAR_RULE_IS:
+		for ( i = 0; i < rule->numValues; i++ ) {
+			if ( answer->number && answer->value == rule->values[i]
+				 && answer->integer >= floor( rule->values[i] ) && answer->integer <= ceil( rule->values[i] ) ) {
+				return qfalse;
+			}
+		}
+		return qtrue;
+	case CVAR_RULE_INCLUDE:
+		return !Q_stristr( text, rule->text );
+	default:
+		return answer->text[0] == '+' || Q_stristr( text, rule->text ) != NULL;
+	}
+}
+
+/*
+==================
+SV_NumClientCvarRules
+==================
+*/
+static int SV_NumClientCvarRules( void ) {
+	int i, count;
+
+	for ( i = 0, count = 0; i < svNumCvarRules; i++ ) {
+		count += SV_IsClientCvarRule( &svCvarRules[i] );
+	}
+	return count;
+}
+
+/*
+==================
+SV_CvarViolation
+
+How a client breaks the rules, for the messages to it and the kick
+reason, or NULL if it keeps them: the first way, and how many more.
+pending tells whether a rule can't be judged yet: it has yet to answer
+about some cvar, but still has time to, or its packet rate wasn't
+measured in the last netstats window or since it entered the game
+(SV_CvarGuardNetStats).
+==================
+*/
+static const char *SV_CvarViolation( const client_t *cl, qboolean *pending ) {
+	static char why[MAX_STRING_CHARS];
+	const cvarCheck_t *check = &cl->cvarCheck;
+	const cvarRule_t *rule;
+	const cvarAnswer_t *answer;
+	qboolean unanswered = qfalse;
+	int i;
+	// the ways it breaks them; only the first is put into words, as a
+	// client can have its answers judged many times a frame (SV_CvarValues_f)
+	int count = 0;
+
+	*pending = qfalse;
+
+	if ( svMaxPacketsRule && check->packetsUnmeasured ) {
+		*pending = qtrue;
+	} else if ( svMaxPacketsRule && check->lowPacketWindows >= 2 ) {
+		count++;
+		Q_strncpyz( why, va( "sending %i packets/s (needs cl_maxpackets %g or more)",
+							 check->packetRate, svMaxPacketsRule->low ), sizeof( why ) );
+	}
+
+	if ( SV_NumClientCvarRules() && !( cl->netcaps & NETCAP_CVAR_CHECK ) ) {
+		if ( !sv_cvarUnchecked->integer && !count++ ) {
+			Q_strncpyz( why, "client can't report its cvars (needs an up-to-date iortcw)", sizeof( why ) );
+		}
+	} else {
+		for ( i = 0, rule = svCvarRules; i < svNumCvarRules; i++, rule++ ) {
+			if ( !SV_IsClientCvarRule( rule ) ) {
+				continue;
+			}
+			answer = &check->answers[i];
+			if ( ( answer->text[0] == '=' || answer->text[0] == '+' ) && SV_CvarRuleBroken( rule, answer ) ) {
+				if ( !count++ ) {
+					Q_strncpyz( why, va( "%s %s (allowed: %s)", rule->name, SV_CvarAnswerText( answer ),
+										 SV_CvarRuleText( rule ) ), sizeof( why ) );
+				}
+			} else if ( !answer->text[0] ) {
+				if ( check->firstQueryTime && svs.time - check->firstQueryTime > CVAR_ANSWER_MSEC ) {
+					unanswered = qtrue;
+				} else {
+					*pending = qtrue;
+				}
+			}
+		}
+		if ( unanswered && !count++ ) {
+			Q_strncpyz( why, "client didn't answer the cvar check", sizeof( why ) );
+		}
+	}
+
+	if ( !count ) {
+		return NULL;
+	}
+	if ( count > 1 ) {
+		Q_strcat( why, sizeof( why ), va( ", and %i more", count - 1 ) );
+	}
+	return why;
+}
+
+/*
+==================
+SV_CvarGraceMsec
+
+sv_cvarGrace in ms, up to a day
+==================
+*/
+static int SV_CvarGraceMsec( void ) {
+	return (int)Com_Clamp( 0, 86400, sv_cvarGrace->integer ) * 1000;
+}
+
+/*
+==================
+SV_CvarTimeLeft
+
+ms a client has left to fix the rules it breaks: sv_cvarGrace, less the
+time it has broken them since it connected or the rules last changed
+(SV_EndCvarViolation), an open violation counted up to the last time it
+was seen to break them
+==================
+*/
+static int SV_CvarTimeLeft( const client_t *cl ) {
+	const cvarCheck_t *check = &cl->cvarCheck;
+
+	return SV_CvarGraceMsec() - check->usedMsec
+		   - ( check->violationTime ? check->lastBrokenTime - check->violationTime : 0 );
+}
+
+/*
+==================
+SV_EndCvarViolation
+
+A client stopped breaking the rules, or left the game: charge the time
+it broke them to its grace, up to the last time it was seen to (not the
+time since, out of the game, SV_CvarGuardFrame), at least
+CVAR_WARNING_MSEC, so that breaking them again and again (a bind) soon
+uses the grace up
+==================
+*/
+static void SV_EndCvarViolation( client_t *cl ) {
+	cvarCheck_t *check = &cl->cvarCheck;
+
+	if ( check->violationTime ) {
+		check->usedMsec += MAX( check->lastBrokenTime - check->violationTime, CVAR_WARNING_MSEC );
+		check->violationTime = 0;
+	}
+}
+
+/*
+==================
+SV_NeedsNewerClient
+
+Whether a client breaks the rules by not being able to report its cvars,
+which no setting fixes
+==================
+*/
+static qboolean SV_NeedsNewerClient( const client_t *cl ) {
+	return !sv_cvarUnchecked->integer && SV_NumClientCvarRules() && !( cl->netcaps & NETCAP_CVAR_CHECK );
+}
+
+/*
+==================
+SV_WarnOrKick
+
+Warn a client that breaks the rules at once and every
+CVAR_WARNING_MSEC, and kick it once its grace is used up
+(SV_CvarTimeLeft); tell it, and the server console, when it keeps them
+again (but not while a rule can't be judged yet), also when the
+violation they were told of ended as it left the game (SV_CvarGuardFrame)
+for a map load or restart.
+==================
+*/
+static void SV_WarnOrKick( client_t *cl ) {
+	cvarCheck_t *check = &cl->cvarCheck;
+	qboolean pending;
+	const char *why;
+	int left;
+
+	if ( !SV_IsGuardedClient( cl ) ) {
+		return;     // also when asking it overflowed its commands and dropped it
+	}
+
+	why = SV_CvarViolation( cl, &pending );
+	if ( !why ) {
+		// what it broke is over, also while a rule can't be judged yet,
+		// so that breaking the rules again meanwhile starts a new
+		// violation instead of charging the time it kept them; but it
+		// is told it keeps them only once every rule can be judged
+		SV_EndCvarViolation( cl );
+		if ( pending ) {
+			return;
+		}
+		if ( check->loggedViolation ) {
+			Com_Printf( "%s" S_COLOR_WHITE " keeps the cvar rules again\n", cl->name );
+			check->loggedViolation = qfalse;
+		}
+		if ( check->warnedViolation ) {
+			// a client that can't report may have broken them by that
+			// alone, which no setting of its own fixed
+			const char *keep = ( cl->netcaps & NETCAP_CVAR_CHECK ) ? "Your settings keep" : "You keep";
+
+			check->warnedViolation = qfalse;
+			SV_SendServerCommand( cl, "cp \"^2%s the server's rules\n\"", keep );
+			SV_SendServerCommand( cl, "print \"%s the server's rules again (%i s of grace left).\n\"", keep,
+								  MAX( ( SV_CvarTimeLeft( cl ) + 999 ) / 1000, 0 ) );
+		}
+		return;
+	}
+
+	check->lastBrokenTime = svs.time;
+	if ( !check->violationTime ) {
+		check->violationTime = svs.time;
+		check->nextWarningTime = svs.time;
+		Com_Printf( "%s" S_COLOR_WHITE " breaks the cvar rules: %s\n", cl->name, why );
+		check->loggedViolation = qtrue;
+		// ask again sooner, to see a fix
+		if ( check->nextQueryTime > svs.time + CVAR_WARNING_MSEC ) {
+			check->nextQueryTime = svs.time + CVAR_WARNING_MSEC;
+		}
+	}
+
+	left = SV_CvarTimeLeft( cl );
+	if ( left <= 0 ) {
+		Com_Printf( "%s" S_COLOR_WHITE " kicked for breaking the cvar rules: %s\n", cl->name, why );
+		SV_DropClient( cl, va( "broke the server's cvar rules: %s", why ) );
+		return;
+	}
+	if ( svs.time >= check->nextWarningTime ) {
+		check->nextWarningTime = svs.time + CVAR_WARNING_MSEC;
+		left = ( left + 999 ) / 1000;
+		if ( SV_NeedsNewerClient( cl ) ) {
+			// no setting fixes this
+			SV_SendServerCommand( cl, "cp \"^3This server needs an up-to-date iortcw client:\n^7yours can't report its cvars.\nYou will be kicked in %i s.\n\"", left );
+			SV_SendServerCommand( cl, "print \"^3This server needs an up-to-date iortcw client: ^7yours can't report its cvars. You will be kicked in %i s.\n\"", left );
+		} else {
+			SV_SendServerCommand( cl, "cp \"^3Fix within %i s or be kicked:\n^7%s\n\"", left, why );
+			SV_SendServerCommand( cl, "print \"^3Your settings break the server's rules: ^7%s. Fix them within %i s or you will be kicked.\n\"",
+								  why, left );
+		}
+		check->warnedViolation = qtrue;
+	}
+}
+
+/*
+==================
+SV_CvarGuardNetStats
+
+At the end of each netstats window of msec ms, measure the packet rate
+of each client that was in the game for all of it, counting only the
+packets the netchan took in sequence (not duplicates or ones that came
+out of order). With a cl_maxpackets
+rule, sending fewer than half its minimum for two windows in a row
+breaks the rules (the client may also be too slow to send that many,
+which plays as badly). The margin is for unpatched clients, whose send
+rule rounds the interval up to whole frames: at cl_maxpackets 30 one
+sends about 25/s at 76-125 fps and 20/s at 40 fps. A window the client
+stalled in (sent nothing for over CVAR_STALL_MSEC: a lost connection,
+sv_timeout's business, or a client held up, as by a vid_restart), the
+one a stall ends in included, and the one it begins in if it has lasted
+that long by the window's end (a shorter pause can't be told from a
+stall yet, and counts as any other does), and one it wasn't in the game
+for all of (cut short by a map load) don't count either way: the count
+carries over, and the rule waits for the next window measured
+(SV_CvarViolation's pending), from the moment the client stalls or
+leaves the game (SV_CvarGuardFrame).
+==================
+*/
+void SV_CvarGuardNetStats( int msec ) {
+	client_t *cl;
+	cvarCheck_t *check;
+	int i, packets;
+
+	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++ ) {
+		check = &cl->cvarCheck;
+		packets = cl->netStatsLast.packetsAccepted;
+		if ( check->measuring && SV_IsGuardedClient( cl ) && msec > 0 && packets > 0 ) {
+			check->packetRate = ( packets * 1000 + msec / 2 ) / msec;
+			if ( svMaxPacketsRule && packets * 1000.0f / msec < svMaxPacketsRule->low / 2 ) {
+				check->lowPacketWindows++;
+			} else {
+				check->lowPacketWindows = 0;
+			}
+			check->packetsUnmeasured = qfalse;
+		} else {
+			check->packetsUnmeasured = qtrue;
+		}
+		check->measuring = SV_IsGuardedClient( cl );
 	}
 }
 
@@ -644,8 +1072,9 @@ void SV_CvarValues_f( client_t *cl ) {
 SV_AskAboutCvars
 
 Ask an iortcw client about the cvars the rules check when it enters the
-game, when the rules change, and every CVAR_CHECK_MSEC; tell it when the
-rules no longer name any
+game, when the rules change, and every CVAR_CHECK_MSEC (CVAR_WARNING_MSEC
+while a violation of them is open); tell it when the rules no longer
+name any
 ==================
 */
 static void SV_AskAboutCvars( client_t *cl, int clientRules ) {
@@ -660,7 +1089,7 @@ static void SV_AskAboutCvars( client_t *cl, int clientRules ) {
 		if ( !check->firstQueryTime ) {
 			check->firstQueryTime = svs.time;
 		}
-		check->nextQueryTime = svs.time + CVAR_CHECK_MSEC;
+		check->nextQueryTime = svs.time + ( check->violationTime ? CVAR_WARNING_MSEC : CVAR_CHECK_MSEC );
 	} else if ( !clientRules && check->watching ) {
 		// it can stop watching them
 		SV_SendServerCommand( cl, "cvarcheck new" );
@@ -671,25 +1100,37 @@ static void SV_AskAboutCvars( client_t *cl, int clientRules ) {
 /*
 ==================
 SV_CvarGuardFrame
+
+Ask clients about their cvars (SV_AskAboutCvars), note stalls for the
+packet rate (SV_CvarGuardNetStats), and warn or kick those that break the
+rules
 ==================
 */
 void SV_CvarGuardFrame( void ) {
 	client_t *cl;
-	int i, clientRules;
-
-	for ( i = 0, clientRules = 0; i < svNumCvarRules; i++ ) {
-		clientRules += SV_IsClientCvarRule( &svCvarRules[i] );
-	}
+	int i, clientRules = SV_NumClientCvarRules();
 
 	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++ ) {
 		if ( !SV_IsGuardedClient( cl ) ) {
-			// ask again once it is in the game
+			// ask again once it is in the game, and use no grace while
+			// it is out of it (nor for the time a map_restart skips:
+			// every client is out of the game from the restart on)
 			cl->cvarCheck.firstQueryTime = 0;
 			cl->cvarCheck.nextQueryTime = 0;
+			// its packet rate waits for a window it is in for all of
+			cl->cvarCheck.measuring = qfalse;
+			cl->cvarCheck.packetsUnmeasured = qtrue;
+			SV_EndCvarViolation( cl );
 			continue;
+		}
+		if ( svs.time - cl->lastPacketTime > CVAR_STALL_MSEC ) {
+			// stalled: nor for a window it stalls in
+			cl->cvarCheck.measuring = qfalse;
+			cl->cvarCheck.packetsUnmeasured = qtrue;
 		}
 		SV_SyncCvarCheck( cl );
 		SV_AskAboutCvars( cl, clientRules );
+		SV_WarnOrKick( cl );
 	}
 }
 
@@ -699,6 +1140,8 @@ SV_InitCvarGuard
 ==================
 */
 void SV_InitCvarGuard( void ) {
+	sv_cvarGrace = Cvar_Get( "sv_cvarGrace", "30", CVAR_ARCHIVE );
+	sv_cvarUnchecked = Cvar_Get( "sv_cvarUnchecked", "1", CVAR_ARCHIVE );
 	Cmd_AddCommand( "sv_cvar", SV_Cvar_f );
 	Cmd_AddCommand( "sv_cvarClear", SV_CvarClear_f );
 }

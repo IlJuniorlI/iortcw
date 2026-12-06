@@ -158,7 +158,8 @@ typedef struct netchan_buffer_s {
 	struct netchan_buffer_s *next;
 } netchan_buffer_t;
 
-// per-client traffic counters for the netstats command
+// per-client traffic counters for the netstats command and the cvar
+// rules' packet rate
 typedef struct {
 	int snapshots;                      // snapshots sent
 	int lateSnapshots;                  // of those, held back by rate or a full send queue
@@ -166,6 +167,7 @@ typedef struct {
 	int packetsOut;                     // UDP packets sent, fragments included
 	int bytesOut;                       // with UDP/IP headers
 	int packetsIn;                      // UDP packets received
+	int packetsAccepted;                // of those, taken in sequence (a message's last fragment)
 	int bytesIn;                        // with UDP/IP headers
 } netStats_t;
 
@@ -188,6 +190,21 @@ typedef struct {
 	qboolean watching;                  // asked about cvars, which its engine keeps watching
 	int acceptedServerId;               // sv.serverId when the server last took one of its
 										// messages (SV_ExecuteClientMessage)
+
+	// its grace (SV_CvarTimeLeft), from when it connected or the rules last changed
+	int violationTime;                  // svs.time it began breaking the rules, 0 if no violation is open
+	int lastBrokenTime;                 // svs.time it was last seen breaking them (SV_WarnOrKick)
+	int usedMsec;                       // grace used up by the earlier times it broke them
+	int nextWarningTime;                // svs.time to warn it again
+	qboolean warnedViolation;           // it was last told it breaks them
+	qboolean loggedViolation;           // the server console was last told it breaks them
+
+	// its packet rate (SV_CvarGuardNetStats)
+	qboolean measuring;                 // in the game since the netstats window began
+	int packetRate;                     // packets/s it sent in the last window measured, 0 before
+	int lowPacketWindows;               // measured windows in a row it sent too few packets in
+	qboolean packetsUnmeasured;         // none measured since it entered the game, or the last
+										// one wasn't: the rule waits
 } cvarCheck_t;
 
 typedef struct client_s {
@@ -505,6 +522,7 @@ int SV_ClampRate( int rate );
 int SV_ClampSnaps( int snaps );
 void SV_CvarValues_f( client_t *cl );
 void SV_CvarGuardFrame( void );
+void SV_CvarGuardNetStats( int msec );
 
 //
 // sv_init.c
