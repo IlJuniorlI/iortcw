@@ -1829,9 +1829,25 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
 	// save time for ping calculation: the first time the message is
 	// acknowledged. The client acknowledges its newest snapshot in every
 	// packet until the next one arrives; a later time would add the wait
-	// for that next snapshot, up to the whole snapshot interval.
-	if ( cl->frames[ cl->messageAcknowledge & PACKET_MASK ].messageAcked == -1 ) {
-		cl->frames[ cl->messageAcknowledge & PACKET_MASK ].messageAcked = svs.time;
+	// for that next snapshot, up to the whole snapshot interval. Only a
+	// message whose send time is still kept counts; an older one would
+	// land on the slot of a newer message and read as a short ping.
+	if ( cl->messageAcknowledge < cl->netchan.outgoingSequence
+		 && cl->messageAcknowledge > cl->netchan.outgoingSequence - PING_BACKUP
+		 && cl->pingAcked[ cl->messageAcknowledge & PING_MASK ] == -1 ) {
+		cl->pingAcked[ cl->messageAcknowledge & PING_MASK ] = svs.time;
+		if ( cl->messageAcknowledge > cl->pingNewestAck ) {
+			// how often the client acknowledges (SV_CalcPings); a gap
+			// longer than a 10 fps client's frames is a stall, not that
+			if ( cl->pingNewestAck > 0
+				 && cl->pingNewestAck > cl->netchan.outgoingSequence - PING_BACKUP ) {
+				cl->pingAckGap = svs.time - cl->pingAcked[ cl->pingNewestAck & PING_MASK ];
+				if ( cl->pingAckGap > 100 ) {
+					cl->pingAckGap = 100;
+				}
+			}
+			cl->pingNewestAck = cl->messageAcknowledge;
+		}
 	}
 
 	// TTimo

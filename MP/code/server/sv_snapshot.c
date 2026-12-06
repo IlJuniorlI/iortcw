@@ -772,8 +772,8 @@ void SV_SendMessageToClient(msg_t *msg, client_t *client, qboolean waited)
 
 	// record information about the message
 	client->frames[client->netchan.outgoingSequence & PACKET_MASK].messageSize = msg->cursize;
-	client->frames[client->netchan.outgoingSequence & PACKET_MASK].messageSent = svs.time;
-	client->frames[client->netchan.outgoingSequence & PACKET_MASK].messageAcked = -1;
+	client->pingSent[client->netchan.outgoingSequence & PING_MASK] = svs.time;
+	client->pingAcked[client->netchan.outgoingSequence & PING_MASK] = -1;
 
 	// send the datagram
 	SV_Netchan_Transmit(client, msg, waited);

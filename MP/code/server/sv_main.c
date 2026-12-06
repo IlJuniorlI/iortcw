@@ -993,6 +993,39 @@ void SV_PacketEvent( netadr_t from, msg_t *msg ) {
 
 /*
 ===================
+SV_SkipPingTime
+
+map_restart moves svs.time on by msec while sending nothing, and ignores
+clients' packets until they have its new serverId. Move the clients'
+send and acknowledgement times on with it, so a packet sent before the
+restart doesn't count the skipped time as a wait for its
+acknowledgement. Ping samples already taken keep their values.
+
+Packets sent before the restart are still never acknowledged, nor are
+those sent after it until the client's first packet with the new
+serverId, a round trip later. So a client whose round trip is longer
+than about half of PACKET_BACKUP packets (800 ms at 20 snapshots/s, 400
+at 40) reads up to about twice its round trip, plus the time the
+restart itself took, until then, where without the shift it would read
+999.
+===================
+*/
+void SV_SkipPingTime( int msec ) {
+	int i, j;
+	client_t *cl;
+
+	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++ ) {
+		for ( j = 0; j < PING_BACKUP; j++ ) {
+			cl->pingSent[j] += msec;
+			if ( cl->pingAcked[j] > 0 ) {
+				cl->pingAcked[j] += msec;
+			}
+		}
+	}
+}
+
+/*
+===================
 SV_CalcPings
 
 Updates the cl->ping variables
@@ -1002,7 +1035,7 @@ static void SV_CalcPings( void ) {
 	int i, j;
 	client_t    *cl;
 	int total, count;
-	int delta;
+	int seq, newest, unacked;
 	playerState_t   *ps;
 
 	for ( i = 0 ; i < sv_maxclients->integer ; i++ ) {
@@ -1028,20 +1061,51 @@ static void SV_CalcPings( void ) {
 			continue;
 		}
 
+		// average the acknowledged packets among the last PACKET_BACKUP
+		// sent. When none of those is acknowledged yet, the round trip is
+		// longer than they cover (1.6 s at 20 snapshots/s), so take the
+		// PACKET_BACKUP packets up to the newest acknowledged one instead.
+		// A client that stops acknowledging must still reach 999 rather
+		// than keep its old samples, so the ping is at least how long the
+		// first packet after that one has waited. But the client only
+		// acknowledges the newest packet it has when it sends, so the
+		// packets between two of its acknowledgements never get one; the
+		// next is due about pingAckGap after the last, naming a later
+		// packet. Count the wait from that gap on, so a client that keeps
+		// acknowledging doesn't read high.
 		total = 0;
 		count = 0;
-		for ( j = 0 ; j < PACKET_BACKUP ; j++ ) {
-			if ( cl->frames[j].messageAcked <= 0 ) {
+		unacked = 0;
+		// while a fragmented message goes out, outgoingSequence is still
+		// its sequence and its send time is already recorded
+		newest = cl->netchan.outgoingSequence - ( cl->netchan.unsentFragments ? 0 : 1 );
+		if ( cl->pingNewestAck <= newest - PACKET_BACKUP ) {
+			newest = cl->pingNewestAck;
+			seq = newest + 1;
+			if ( seq <= cl->netchan.outgoingSequence - PING_BACKUP ) {
+				unacked = 999;
+			} else {
+				unacked = svs.time - cl->pingSent[seq & PING_MASK] - cl->pingAckGap;
+			}
+		}
+		for ( seq = newest - PACKET_BACKUP + 1 ; seq <= newest ; seq++ ) {
+			if ( seq <= 0 || seq <= cl->netchan.outgoingSequence - PING_BACKUP ) {
 				continue;
 			}
-			delta = cl->frames[j].messageAcked - cl->frames[j].messageSent;
+			j = seq & PING_MASK;
+			if ( cl->pingAcked[j] <= 0 ) {
+				continue;
+			}
 			count++;
-			total += delta;
+			total += cl->pingAcked[j] - cl->pingSent[j];
 		}
 		if ( !count ) {
 			cl->ping = 999;
 		} else {
 			cl->ping = total / count;
+			if ( cl->ping < unacked ) {
+				cl->ping = unacked;
+			}
 			if ( cl->ping > 999 ) {
 				cl->ping = 999;
 			}
