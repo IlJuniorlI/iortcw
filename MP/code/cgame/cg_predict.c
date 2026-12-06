@@ -233,6 +233,29 @@ int     CG_PointContents( const vec3_t point, int passEntityNum ) {
 	return contents;
 }
 
+/*
+========================
+CG_SetMG42Arcs
+
+The turn limits PM_UpdateViewAngles applies on a mounted MG42, from the
+gun in the state the view update runs on
+========================
+*/
+static void CG_SetMG42Arcs( const playerState_t *ps, pmoveExt_t *pmext ) {
+	const entityState_t *gun;
+
+	if ( !( ps->eFlags & EF_MG42_ACTIVE ) ) {
+		return;
+	}
+	gun = &cg_entities[ps->viewlocked_entNum].currentState;
+	pmext->harc = gun->origin2[0];
+	pmext->varc = gun->origin2[1];
+	VectorCopy( gun->angles2, pmext->centerangles );
+	pmext->centerangles[PITCH] = AngleNormalize180( pmext->centerangles[PITCH] );
+	pmext->centerangles[YAW] = AngleNormalize180( pmext->centerangles[YAW] );
+	pmext->centerangles[ROLL] = AngleNormalize180( pmext->centerangles[ROLL] );
+}
+
 
 /*
 ========================
@@ -262,6 +285,9 @@ static void CG_InterpolatePlayerState( qboolean grabAngles ) {
 		cmdNum = trap_GetCurrentCmdNumber();
 		trap_GetUserCmd( cmdNum, &cmd );
 
+		// PM_UpdateViewAngles applies the MG42 limits from cg.pmext once a
+		// Pmove has run (pm set): set them from this state, as prediction does
+		CG_SetMG42Arcs( out, &cg.pmext );
 		PM_UpdateViewAngles( out, &cmd, CG_Trace );
 	}
 
@@ -544,16 +570,6 @@ void CG_PredictPlayerState( void ) {
 	cg_pmove.ps = &cg.predictedPlayerState;
 	cg_pmove.pmext = &cg.pmext;
 
-	// Arnout: are we using an mg42?
-	if ( cg_pmove.ps->eFlags & EF_MG42_ACTIVE ) {
-		cg_pmove.pmext->harc = cg_entities[cg_pmove.ps->viewlocked_entNum].currentState.origin2[0];
-		cg_pmove.pmext->varc = cg_entities[cg_pmove.ps->viewlocked_entNum].currentState.origin2[1];
-		VectorCopy( cg_entities[cg_pmove.ps->viewlocked_entNum].currentState.angles2, cg_pmove.pmext->centerangles );
-		cg_pmove.pmext->centerangles[PITCH] = AngleNormalize180( cg_pmove.pmext->centerangles[PITCH] );
-		cg_pmove.pmext->centerangles[YAW] = AngleNormalize180( cg_pmove.pmext->centerangles[YAW] );
-		cg_pmove.pmext->centerangles[ROLL] = AngleNormalize180( cg_pmove.pmext->centerangles[ROLL] );
-	}
-
 	//DHM - Nerve :: We've gone back to using normal bbox traces
 	//cg_pmove.trace = CG_TraceCapsule;
 	cg_pmove.trace = CG_Trace;
@@ -612,6 +628,11 @@ void CG_PredictPlayerState( void ) {
 		cg.predictedPlayerState = cg.snap->ps;
 		cg.physicsTime = cg.snap->serverTime;
 	}
+
+	// Arnout: are we using an mg42? Read from the state prediction starts
+	// from: the frame that mounts the gun would otherwise run with the
+	// last gun's arcs, or none after a respawn, and turn the view to them
+	CG_SetMG42Arcs( cg_pmove.ps, cg_pmove.pmext );
 
 	if ( pmove_msec.integer < 8 ) {
 		trap_Cvar_Set( "pmove_msec", "8" );

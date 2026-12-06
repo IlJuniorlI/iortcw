@@ -1815,6 +1815,11 @@ void mg42_think( gentity_t *self ) {
 
 			self->active = qtrue;
 			owner->client->ps.persistant[PERS_HWEAPON_USE] = 1;
+			// the gun the player is on, for mg42_fire and cgame's arcs:
+			// mg42_touch sets it too, but only once the player's box
+			// touches the gun, which can be after the first shot or
+			// snapshot on it
+			owner->client->ps.viewlocked_entNum = self->s.number;
 			mg42_track( self, owner );
 			self->nextthink = level.time + 50;
 			self->timestamp = level.time + 1000;
