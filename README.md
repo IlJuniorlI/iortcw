@@ -126,7 +126,7 @@ The defaults for these variables differ depending on the target platform.
 * cl_consoleKeys - space delimited list of key names or characters that toggle the console
 * cl_mouseAccelStyle ( 0 )- Set to 1 for QuakeLive mouse acceleration behaviour, 0 for standard
 * cl_mouseAccelOffset ( 5 ) - Tuning the acceleration curve, see below
-* cl_netcaps (read only) - What the client supports, published in its userinfo: 1 = servers above sv_fps 20
+* cl_netcaps (read only) - What the client supports, published in its userinfo: 1 = servers above sv_fps 20, 2 = answers the server's cvar rules
 
 * con_autochat ( 1 ) - Set to 0 to disable sending console input text as chat when there is not a slash at the beginning
 * con_autoclear ( 1 ) - Set to 0 to disable clearing console input text when console is closed
@@ -174,6 +174,9 @@ The defaults for these variables differ depending on the target platform.
 * s_muteWhenMinimized - mute sound when minimized
 * s_muteWhenUnfocused - mute sound when window is unfocused
 
+* sv_cvarEnforce ( 1 ) - Set to 0 to only watch the server's cvar rules: violations lists who breaks them, but no one is warned or kicked
+* sv_cvarGrace ( 30 ) - Seconds per connection (given back when the rules change) a player may break the server's cvar rules before the kick, up to 86400; 0 kicks at once
+* sv_cvarUnchecked ( 1 ) - Set to 0 to have clients that can't report their cvars (RTCW 1.41, older iortcw) break the rules while a rule names a cvar other than rate and snaps
 * sv_dlRate - bandwidth allotted to PK3 file downloads via UDP, in kbyte/s
 * sv_dlURL - the base of the HTTP or FTP site that holds custom pk3 files for your server
 * sv_snapsMin ( 0 ) - Minimum snapshots per second for every client, whatever its snaps asks for; at most sv_fps
@@ -193,7 +196,7 @@ The defaults for these variables differ depending on the target platform.
 * com_protocol - Specify protocol version number for current iortcw protocol, see "Network protocols" section below (startup only)
 
 * sv_banFile - Name of the file that is used for storing the server bans
-* sv_netcaps (read only) - What the server supports, published in its serverinfo: 1 = sv_fps above 20
+* sv_netcaps (read only) - What the server supports, published in its serverinfo: 1 = sv_fps above 20, 2 = cvar rules
 
 * net_ip6 - IPv6 address to bind to
 * net_port6 - port to bind to using the ipv6 address
@@ -258,6 +261,9 @@ The defaults for these variables differ depending on the target platform.
 * tell ( client num ) msg - send message to a single client (new to server)
 * cvar_modified [filter] - list modified cvars, can filter results (such as "r*" for renderer cvars) like cvarlist which lists all cvars
 * addbot random - the bot name "random" now selects a random bot
+* sv_cvar [ name in|out|include|exclude value [ value2 ] | name is value ... ] - (server) add a cvar rule players must keep, or list the rules
+* sv_cvarClear [ name ] - (server) remove a cvar rule, or all of them
+* violations - in a player's console, list the server's cvar rules with the player's own values; in the server console or by rcon, list the players breaking them
 
 #### README for Users
 
@@ -350,6 +356,35 @@ assuming iortcw was compiled with USE_CURL=1 (the default).
 	4 - do not use UDP downloads
 
 When iortcw is built with USE_CURL_DLOPEN=1 (default), it will use the value of the cvar cl_cURLLib as the filename of the cURL library to dynamically load.
+
+###### Cvar rules (sv_cvar)
+
+A server can hold players' cvars to values it chooses, as PunkBuster's pb_sv_cvar did:
+
+	sv_cvar <name> <in|out|include|exclude> <value> [value2]
+	sv_cvar <name> is <value> [value ...]
+
+in: a number from value to value2 (or exactly value); out: a number outside that range; is: one of the numbers given, up to 8 (PunkBuster had no such rule); include, exclude: the value contains, or doesn't contain, the text (case doesn't matter). A new rule for a cvar replaces the old one. sv_cvar alone lists the rules, sv_cvarClear <name> removes one, and sv_cvarClear removes them all. There can be 64 rules. Put them in server.cfg: they last across map changes, until the server quits. For example:
+
+	sv_cvar rate in 2500 25000
+	sv_cvar snaps in 20 40
+	sv_cvar cl_maxpackets in 30 125
+	sv_cvar cl_timenudge in -50 0
+	sv_cvar com_maxfps is 125 250
+
+com_maxfps only changes when the game restarts, so a player who breaks a rule on it has to restart the game to fix it.
+
+The server clamps rate and snaps to their rule itself (only in works for them). For other cvars it asks the player's client when the player enters the game, when the rules change and every 30 s, and the client reports every value a checked cvar takes, even for one frame. A player who breaks a rule is warned on screen, with the time left, and kicked if they don't fix it in time: sv_cvarGrace seconds (default 30) per connection, used up while they break a rule and at least 5 s each time, and given back when the rules change. A cl_maxpackets rule (in or is) is measured too: fewer packets per second than half its lowest number for 10 s breaks it.
+
+With sv_cvarEnforce 0 the server only watches the rules: it still clamps rate and snaps, asks clients and measures the packet rate, and violations lists who breaks the rules, but it warns and kicks no one and uses up no grace. The server console says when a player starts and stops breaking the rules, at most once a minute for each player, so that flipping a cvar back and forth can't flood it (a change in between is told when the minute is up, if it still holds), and not again after a map change. Set back to 1 (the default), it warns whoever breaks the rules at once, with the grace they had left, and kicks one with none left. This is for trying rules out on a live server, or stopping the kicks for a while, without clearing them.
+
+Clients older than this version (RTCW 1.41, older iortcw) can't report their cvars. With sv_cvarUnchecked 1 (the default) they play, held only to rate, snaps and the packet rate; with sv_cvarUnchecked 0 they break the rules while a rule names another cvar. Demos recorded on a server with rules hold its questions, and older clients print "Unknown client game command: cvarcheck" for each one when they play such a demo.
+
+Players type /violations to see the rules, their own values and the time they have left; violations in the server console or by rcon lists the players breaking the rules.
+
+A rule on a cvar the player's client doesn't have, or doesn't report (read-only ones such as cl_guid, net_ ones, and ones holding passwords, keys, addresses or paths), is never broken: /violations shows the player's value as not reported.
+
+Clients report their own cvars, and a modified client can report anything: the rules keep honest players to the server's settings, they are not an anti-cheat.
 
 ###### Multiuser Support on Windows systems
 On Windows, all user specific files such as autogenerated configuration, demos, videos, screenshots, and autodownloaded pk3s are now saved in a directory specific to the user who is running iortcw.

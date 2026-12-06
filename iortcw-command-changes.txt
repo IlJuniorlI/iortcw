@@ -23,9 +23,12 @@ print
 rehashbans
 stopmusic
 stopvideo
+sv_cvar
+sv_cvarClear
 togglemenu
 unset
 video
+violations
 which
 
 Removed
