@@ -116,6 +116,7 @@ The defaults for these variables differ depending on the target platform.
 #### New cvars
 * cg_fixedAspect ( 0 ) - Use aspect corrected HUD/UI ( 0 = Off, 1 = 4:3 style, 2 = Widescreen style )
 * cg_fixedAspectFOV ( 1 ) - Use aspect correct FOV when using cg_fixedAspect cvar ( 0 = Off - Use cg_fov, 1 = Automatic FOV based on resolution )
+* cg_smoothFixedPhysics ( 1 ) - On servers with g_decoupleFps (movement in fixed 8 ms steps), blend the view between the steps so it moves evenly at any frame rate
 
 * cl_autoRecordDemo ( 0 ) - record a new demo on each map change
 * cl_aviFrameRate ( 25 )- the framerate to use when capturing video
@@ -129,6 +130,8 @@ The defaults for these variables differ depending on the target platform.
 
 * con_autochat ( 1 ) - Set to 0 to disable sending console input text as chat when there is not a slash at the beginning
 * con_autoclear ( 1 ) - Set to 0 to disable clearing console input text when console is closed
+* g_decoupleFps ( 0 ) - Set to 1 to run every player's movement in fixed 8 ms steps (pmove_fixed 1, pmove_msec 8), so it no longer depends on frame rate. Applies at the next map load or map_restart; setting it back to 0 restores the pmove_fixed and pmove_msec it replaced
+* g_decoupleSaved (read only) - The pmove_fixed and pmove_msec values g_decoupleFps replaced
 
 * in_availableJoysticks - list of available Joysticks
 * in_keyboardDebug - print keyboard debug info
@@ -273,6 +276,18 @@ New installs start with cl_maxpackets 125, snaps 125 and rate 90000; saved confi
 
 To force RTCW-MP to use shared libraries, run it with the following
   parameters: +set vm_cgame 0 +set vm_game 0 +set vm_ui 0
+
+###### Movement at any frame rate (g_decoupleFps)
+
+As in RTCW 1.41, a player's movement depends on their frame rate: at 125 or 333 fps they jump higher than at 76. A server that sets
+
+	set g_decoupleFps 1     // movement in fixed 8 ms steps, the same at any frame rate
+
+runs everyone's movement in fixed 8 ms steps (it sets pmove_fixed 1 and pmove_msec 8 when the next map loads), so everyone moves the same at any frame rate, as at 125 fps without it. Setting it back to 0 restores the server's own pmove_fixed and pmove_msec. Sniper rifle kick and aim spread also work in the same 8 ms steps, as at 125 fps. It suits servers above sv_fps 20, such as 125 Hz ones, whose players run 125 fps or more; it works at any sv_fps.
+
+Players can then run any com_maxfps. Clients from this version blend the view between the steps (cg_smoothFixedPhysics 1, the default), so motion looks smooth above 125 fps; older clients follow the fixed steps too, but above 125 fps their own movement on screen moves in steps.
+
+g_decoupleFps is part of the game code: mods (fs_game) that ship their own game code need their own support for it.
 
 ###### Help! iortcw won't give me an fps of X anymore when setting com_maxfps!
 

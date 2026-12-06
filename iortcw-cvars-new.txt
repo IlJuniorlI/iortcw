@@ -1,5 +1,6 @@
 cg_fixedAspect ""0"""
 cg_fixedAspectFOV ""1""
+cg_smoothFixedPhysics ""1"""
 
 cl_autoRecordDemo ""0"""
 cl_aviFrameRate ""25"""
@@ -51,6 +52,9 @@ com_unfocused ""0"""
 
 fs_basegame """""
 fs_steampath """""
+
+g_decoupleFps ""0"""
+g_decoupleSaved """""
 
 in_availableJoysticks """""
 in_keyboardDebug ""0"""
