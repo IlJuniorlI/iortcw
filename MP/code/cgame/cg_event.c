@@ -1892,6 +1892,11 @@ void CG_EntityEvent( centity_t *cent, vec3_t position ) {
 		CG_FireWeapon( cent );
 		break;
 	case EV_FIRE_WEAPON:
+		// a player looking through binoculars calls artillery: no shot
+		// (FireWeapon), which PM_Weapon marks
+		if ( es->eventParm == FIRE_PARM_ARTILLERY ) {
+			break;
+		}
 // JPW NERVE
 		if ( cg.snap->ps.eFlags & EF_ZOOMING ) { // to stop airstrike sfx
 			break;
