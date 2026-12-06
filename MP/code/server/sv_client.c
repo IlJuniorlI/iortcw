@@ -1683,13 +1683,26 @@ SV_ClientCommand
 ===============
 */
 static qboolean SV_ClientCommand( client_t *cl, msg_t *msg ) {
-	int seq;
+	int seq, next;
 	const char  *s;
 	qboolean clientOk = qtrue;
 	qboolean floodprotect = qtrue;
 
 	seq = MSG_ReadLong( msg );
 	s = MSG_ReadString( msg );
+
+	// the next part of the packet always follows a whole command, so
+	// anything else means that the end of the packet cut the command off:
+	// past the end MSG_ReadByte reads -1, and writers that stop a few bytes
+	// short of the end can leave a stray byte that reads as the rest of it.
+	// A client writes every unacknowledged command into each packet,
+	// fitting or not. Leave it unrun and unacknowledged, so that the client
+	// sends it again whole, and stop here, as nothing of the packet follows.
+	next = MSG_LookaheadByte( msg );
+	if ( next < clc_move || next > clc_voipOpus ) {
+		Com_DPrintf( "%s : client command cut off by the end of the packet\n", cl->name );
+		return qfalse;
+	}
 
 	// see if we have already executed it
 	if ( cl->lastClientCommand >= seq ) {
@@ -2101,7 +2114,7 @@ void SV_ExecuteClientMessage( client_t *cl, msg_t *msg ) {
 			break;
 		}
 		if ( !SV_ClientCommand( cl, msg ) ) {
-			return; // we couldn't execute it because of the flood protection
+			return; // the client was dropped, or the packet cut the command off
 		}
 		if ( cl->state == CS_ZOMBIE ) {
 			return; // disconnect command
