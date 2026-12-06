@@ -786,7 +786,6 @@ void CG_PredictPlayerState( void ) {
 		if ( cg_showmiss.integer ) {
 			CG_Printf( "not moved\n" );
 		}
-		return;
 	}
 
 	// adjust for the movement of the groundentity
@@ -794,7 +793,10 @@ void CG_PredictPlayerState( void ) {
 		cg.predictedPlayerState.groundEntityNum,
 		cg.physicsTime, cg.time, cg.predictedPlayerState.origin, cg.predictedPlayerState.viewangles, cg.predictedPlayerState.viewangles);
 
-	// fire events and other transition triggered things
+	// fire events and other transition triggered things, also on frames
+	// that predict no command: the next frame compares against this
+	// state, so a respawn, damage or server event the snapshot brought
+	// would never be seen
 	CG_TransitionPlayerState( &cg.predictedPlayerState, &oldPlayerState );
 }
 
