@@ -416,6 +416,9 @@ void SpectatorThink( gentity_t *ent, usercmd_t *ucmd ) {
 		pm.tracemask = MASK_PLAYERSOLID & ~CONTENTS_BODY;   // spectators can fly through bodies
 		pm.trace = trap_Trace;
 		pm.pointcontents = trap_PointContents;
+		// the steps ClientThink_real and client prediction use
+		pm.pmove_fixed = pmove_fixed.integer;
+		pm.pmove_msec = pmove_msec.integer;
 
 		Pmove( &pm ); // JPW NERVE
 
