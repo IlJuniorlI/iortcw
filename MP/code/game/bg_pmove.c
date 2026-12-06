@@ -2222,7 +2222,13 @@ void PM_CoolWeapons( void ) {
 
 	// a weapon is currently selected, convert current heat value to 0-255 range for client transmission
 	if ( pm->ps->weapon ) {
-		pm->ps->curWeapHeat = ( ( (float)pm->ps->weapHeat[pm->ps->weapon] / (float)ammoTable[pm->ps->weapon].maxHeat ) ) * 255.0f;
+		if ( ammoTable[pm->ps->weapon].maxHeat ) {
+			pm->ps->curWeapHeat = ( ( (float)pm->ps->weapHeat[pm->ps->weapon] / (float)ammoTable[pm->ps->weapon].maxHeat ) ) * 255.0f;
+		} else {
+			// weapons that can't overheat gain no heat; dividing 0 by
+			// their maxHeat of 0 made a NaN, undefined as an int
+			pm->ps->curWeapHeat = 0;
+		}
 
 //		if(pm->ps->weapHeat[pm->ps->weapon])
 //			Com_Printf("pm heat: %d, %d\n", pm->ps->weapHeat[pm->ps->weapon], pm->ps->curWeapHeat);
