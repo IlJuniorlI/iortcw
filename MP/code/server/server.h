@@ -392,7 +392,7 @@ extern cvar_t  *sv_fps;
 // lower bound is the 20 Hz the game was made for: its timing assumes
 // frames of 50 ms or less. The upper matches pmove_msec's 8 ms minimum.
 #ifndef UPDATE_SERVER
-#define SV_FPS_DEFAULT  "20"
+#define SV_FPS_DEFAULT  "40"
 #else
 #define SV_FPS_DEFAULT  "60"        // this allows faster downloads
 #endif

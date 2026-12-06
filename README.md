@@ -276,7 +276,7 @@ On a server above sv_fps 20, set:
 	snaps 125
 	rate 90000          // or more; servers take up to 250000
 
-New installs start with cl_maxpackets 125, snaps 125 and rate 90000; saved configs keep their values. When you connect to a server whose sv_fps your settings can't keep up with, the console says which of them to change. The main menu's LAN/CABLE/xDSL connection type sets rate 90000 and cl_maxpackets 125; the in-game System menu's sets only the rate.
+New installs start with cl_maxpackets 125, snaps 40 and rate 90000; saved configs keep their values. When you connect to a server whose sv_fps your settings can't keep up with, the console says which of them to change. The main menu's LAN/CABLE/xDSL connection type sets rate 90000 and cl_maxpackets 125; the in-game System menu's sets only the rate.
 
 ###### Using shared libraries instead of qvm:
 
@@ -303,7 +303,7 @@ com_busyWait 1
 
 ###### Running a server above sv_fps 20
 
-sv_fps is how many times a second the server runs the game and can send snapshots. It can be 20 to 125 (default 20). A new value applies when the next map loads or on map_restart, and serverinfo shows the value in use. A map's config (mapcfgs/<map>.cfg) runs as that map loads, after its sv_fps is fixed, so an sv_fps set there applies from the next map load or map_restart. Game timing (fire rates, flames, gas, smoke, objects sinking, timers) stays the same at any sv_fps; at ticks that don't divide 50 ms, such as 60 or 125, some timers end up to one tick late.
+sv_fps is how many times a second the server runs the game and can send snapshots. It can be 20 to 125 (default 40). A new value applies when the next map loads or on map_restart, and serverinfo shows the value in use. A map's config (mapcfgs/<map>.cfg) runs as that map loads, after its sv_fps is fixed, so an sv_fps set there applies from the next map load or map_restart. Game timing (fire rates, flames, gas, smoke, objects sinking, timers) stays the same at any sv_fps; at ticks that don't divide 50 ms, such as 60 or 125, some timers end up to one tick late.
 
 A player gets at most one snapshot per tick: as many per second as their snaps asks for, or sv_snapsMin if that is higher, as far as their rate allows. The server takes a rate up to 250000; sv_maxRate lowers that cap, and sv_minRate raises low rates. sv_snapsMin and sv_minRate give older clients, which ask for 20 snapshots/s and a rate of 25000 or less, the server's full snapshot rate.
 
