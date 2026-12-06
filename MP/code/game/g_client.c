@@ -2009,12 +2009,40 @@ void ClientSpawn( gentity_t *ent, qboolean revived ) {
 	// run a client frame to drop exactly to the floor,
 	// initialize animations and other things
 	client->ps.commandTime = level.time - 100;
+	// ClientThink runs the frame to the time of the client's last command
+	// (the one fetched above). That is about a round trip behind
+	// level.time, and at a map_restart, where this runs 200 ms after the
+	// restart's first frame, more. When it is 100 ms or more behind, start
+	// the frame 100 ms before the command, or it wouldn't run. Commands
+	// over 1000 ms old are left to ClientThink_real, which moves them up
+	// to level.time - 1000, and so is a client with no command yet
+	// (serverTime 0), which in the first second of a map isn't 1000 ms
+	// old. With g_synchronousClients, ClientThink leaves the frame to
+	// G_RunClient, which runs it to level.time.
+	if ( !g_synchronousClients.integer && ent->client->pers.cmd.serverTime > 0 &&
+		 ent->client->pers.cmd.serverTime <= client->ps.commandTime &&
+		 ent->client->pers.cmd.serverTime >= level.time - 1000 ) {
+		client->ps.commandTime = ent->client->pers.cmd.serverTime - 100;
+	}
 	// Pmove takes the aim spread's time and turn from the command that ran
 	// the last move (pers.oldcmd). For the frame that is this command (the
 	// one it runs) at the frame's start: no turn, and the frame's time.
 	ent->client->pers.oldcmd = ent->client->pers.cmd;
 	ent->client->pers.oldcmd.serverTime = client->ps.commandTime;
 	ClientThink( ent - g_entities );
+	// If the frame ended before level.time - 100, carry on from
+	// level.time - 100 instead, as stock does: the server doesn't move the
+	// player for the commands the client made before the spawn, up to
+	// there. Running them would move the spawned player from the spawn
+	// point (up to 900 ms of movement for a client holding its commands
+	// back over the spawn).
+	if ( client->ps.commandTime < level.time - 100 ) {
+		client->ps.commandTime = level.time - 100;
+		// and the first move's aim spread counts its time from there, as
+		// the move does: from the frame's end it would take in the turn
+		// the client made in the commands that don't run, over their time
+		ent->client->pers.oldcmd.serverTime = client->ps.commandTime;
+	}
 
 	// run the presend to set anything else
 	// until all clients have been reconnected after map_restart
