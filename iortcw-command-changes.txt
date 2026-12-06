@@ -18,6 +18,7 @@ minimize
 model
 net_restart
 net_stop
+netstats
 print
 rehashbans
 stopmusic

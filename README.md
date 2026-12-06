@@ -172,6 +172,7 @@ The defaults for these variables differ depending on the target platform.
 
 * sv_dlRate - bandwidth allotted to PK3 file downloads via UDP, in kbyte/s
 * sv_dlURL - the base of the HTTP or FTP site that holds custom pk3 files for your server
+* sv_snapsMin ( 0 ) - Minimum snapshots per second for every client, whatever its snaps asks for; at most sv_fps
 
 * com_ansiColor - enable use of ANSI escape codes in the terminal
 * com_altivec - enable use of altivec on PowerPC systems
@@ -246,6 +247,7 @@ The defaults for these variables differ depending on the target platform.
 * which ( filename/path ) - print out the path on disk to a loaded item
 * execq ( filename ) - quiet exec command, doesn't print "execing file.cfg"
 * kicknum ( client number ) - kick a client by number, same as clientkick command
+* netstats - (server) for each client over the last 5 seconds: snapshots/s, snapshots held back by the rate and sent whole, packets and KB/s each way, rate, snaps and ping
 * kickall - kick all clients, similar to "kick all" ( but kicks everyone even if someone is named "all" )
 * kickbots - kick all bots, similar to "kick allbots" (but kicks all bots even if someone is named "allbots")
 * tell ( client num ) msg - send message to a single client (new to server)
@@ -264,6 +266,26 @@ To force RTCW-MP to use shared libraries, run it with the following
 iortcw now uses the select() system call to wait for the rendering of the next frame when com_maxfps was hit. This will improve your CPU load considerably in these cases. However, not all systems may support a granularity for its timing functions that is required to perform this waiting correctly. For instance, iortcw tells select() to wait 2 milliseconds, but really it can only wait for a multiple of 5ms, i.e. 5, 10, 15, 20... ms. In this case you can always revert back to the old behaviour by setting the cvar:
 
 com_busyWait 1
+
+###### Running a server above sv_fps 20
+
+sv_fps is how many times a second the server runs the game and can send snapshots. It can be 20 to 125 (default 20). A new value applies when the next map loads or on map_restart, and serverinfo shows the value in use. A map's config (mapcfgs/<map>.cfg) runs as that map loads, after its sv_fps is fixed, so an sv_fps set there applies from the next map load or map_restart. Game timing (fire rates, flames, gas, smoke, objects sinking, timers) stays the same at any sv_fps; at ticks that don't divide 50 ms, such as 60 or 125, some timers end up to one tick late.
+
+A player gets at most one snapshot per tick: as many per second as their snaps asks for, or sv_snapsMin if that is higher, as far as their rate allows. The server takes a rate up to 250000; sv_maxRate lowers that cap, and sv_minRate raises low rates. sv_snapsMin and sv_minRate give older clients, which ask for 20 snapshots/s and a rate of 25000 or less, the server's full snapshot rate.
+
+Recommended settings for 125 Hz:
+
+	set sv_fps 125          // 8 ms ticks
+	set sv_snapsMin 125     // a snapshot every tick for every player, whatever their snaps
+	set sv_minRate 90000    // every snapshot with up to about 30 players in view
+
+Bandwidth: each player gets up to sv_fps snapshots a second, and each holds the players and objects in their view. Measured with 12 players moving in view: about 40-46 KB/s for each player at 125 Hz, 12.5 at 40 and 6.4 at 20; with 63 in view, 184 KB/s at 125 Hz, 61 at 40 and 31 at 20. The server's upload is the sum over its players. Each player sends up to 125 packets a second, about 7.5 KB/s.
+
+Server CPU: in a test with 64 players in view of one another (63 test dummies and one real client), on one core of an AMD EPYC 7302, the server used 6.4% of the core at 20 Hz, 13.6% at 40 and 26% at 125. The dummies don't run movement or send packets, so a server full of real players needs more.
+
+Round trip: the server compresses each snapshot against one the player has acknowledged, out of the last 32 it sent. When a player's round trip is longer than about 29 snapshots (about 230 ms at 125 snapshots a second, 725 ms at 40, 1.45 s at 20), every snapshot goes out whole, at about twice the size (85 KB/s instead of 46 with 12 players in view); a player whose rate can't carry that gets fewer snapshots.
+
+The netstats command shows, for each player, the snapshots and packets per second each way, KB/s, snapshots held back by the rate or sent whole, rate, snaps and ping.
 
 ###### Using HTTP/FTP Download Support (Server)
 You can enable redirected downloads on your server even if it's not
