@@ -2304,6 +2304,12 @@ void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum ) {
 	CG_ParseServerinfo();
 	CG_ParseWolfinfo();     // NERVE - SMF
 
+	// the server quarters the Venom's maxHeat in multiplayer at each map
+	// load (SP_worldspawn), and pmove overheats the weapon at it
+	if ( cgs.gametype != GT_SINGLE_PLAYER ) {
+		ammoTable[WP_VENOM].maxHeat *= 0.25;
+	}
+
 	// load the new map
 	CG_LoadingString( "collision map" );
 
