@@ -1718,7 +1718,10 @@ void mg42_touch( gentity_t *self, gentity_t *other, trace_t *trace ) {
 		return;
 	}
 
-	if ( other->active ) {
+	// only the player on this gun: a player on another gun whose box
+	// reaches this one would be locked and clamped behind it, and fire
+	// from it (mg42_fire)
+	if ( other->active && self->r.ownerNum == other->s.number ) {
 		for ( i = 0; i < 3; i++ )
 			dang[i] = SHORT2ANGLE( other->client->pers.cmd.angles[i] );
 
