@@ -199,6 +199,10 @@ typedef struct {
 	qboolean warnedViolation;           // it was last told it breaks them
 	qboolean loggedViolation;           // the server console was last told it breaks them
 
+	// with the rules only watched (sv_cvarEnforce 0), the console hears of
+	// a change to loggedViolation at most every CVAR_WATCH_LOG_MSEC
+	int nextWatchLogTime;               // svs.time the console may be told again
+
 	// its packet rate (SV_CvarGuardNetStats)
 	qboolean measuring;                 // in the game since the netstats window began
 	int packetRate;                     // packets/s it sent in the last window measured, 0 before

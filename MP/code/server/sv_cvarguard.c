@@ -44,9 +44,14 @@ If you have questions concerning this license or the applicable additional terms
 #define CVAR_STALL_MSEC         1000
 // how often a player may ask for their violations
 #define CVAR_VIOLATIONS_MSEC    1000
+// how often the server console may hear that a player starts or stops
+// breaking rules it only watches (sv_cvarEnforce 0), so that flipping a
+// cvar back and forth can't flood it
+#define CVAR_WATCH_LOG_MSEC     60000
 
 static cvar_t *sv_cvarGrace;            // seconds to fix a broken rule before the kick
 static cvar_t *sv_cvarUnchecked;        // clients that can't answer may play
+static cvar_t *sv_cvarEnforce;          // 0: watch the rules, warning and kicking no one
 
 typedef enum {
 	CVAR_RULE_IN,           // a number from low to high
@@ -552,7 +557,9 @@ SV_SyncCvarCheck
 Forget a client's answers when the rules change, and ask again; its
 grace starts afresh, and what it broke of the old rules is over,
 uncharged, which it is told if it was last told it breaks them (breaking
-the new ones warns anew), as is the server console
+the new ones warns anew; with the rules only watched, SV_WatchCvarRules
+tells it instead that they are no longer enforced), as is the server
+console
 ==================
 */
 static void SV_SyncCvarCheck( client_t *cl ) {
@@ -569,13 +576,14 @@ static void SV_SyncCvarCheck( client_t *cl ) {
 		if ( check->violationTime || check->loggedViolation ) {
 			Com_Printf( "The cvar rules changed: %s" S_COLOR_WHITE " starts afresh\n", cl->name );
 		}
-		if ( check->violationTime || check->warnedViolation ) {
-			check->violationTime = 0;
+		if ( ( check->violationTime || check->warnedViolation ) && sv_cvarEnforce->integer ) {
 			SV_SendServerCommand( cl, "cp \"^2The server's cvar rules changed\n\"" );
 			SV_SendServerCommand( cl, "print \"The server's cvar rules changed, so you start afresh.\n\"" );
+			check->warnedViolation = qfalse;
 		}
-		check->warnedViolation = qfalse;
+		check->violationTime = 0;
 		check->loggedViolation = qfalse;
+		check->nextWatchLogTime = 0;
 	}
 }
 
@@ -929,6 +937,42 @@ static void SV_EndCvarViolation( client_t *cl ) {
 
 /*
 ==================
+SV_WatchCvarRules
+
+With sv_cvarEnforce 0: tell the server console when a client starts and
+stops breaking the rules, at most every CVAR_WATCH_LOG_MSEC (a change in
+between is told when the time is up, if it still holds), but warn and
+kick no one and use up no grace. Keeping them is told only once every
+rule can be judged (SV_CvarViolation's pending). What it broke while
+they were enforced is over, uncharged, which it is told if it was last
+told it breaks them; the console, told then that it breaks them, next
+hears of it when it keeps them.
+==================
+*/
+static void SV_WatchCvarRules( client_t *cl, const char *why, qboolean pending ) {
+	cvarCheck_t *check = &cl->cvarCheck;
+	const qboolean broken = why != NULL;
+
+	if ( check->violationTime || check->warnedViolation ) {
+		check->violationTime = 0;
+		check->warnedViolation = qfalse;
+		SV_SendServerCommand( cl, "cp \"^2The server no longer enforces its cvar rules\n\"" );
+		SV_SendServerCommand( cl, "print \"The server no longer enforces its cvar rules.\n\"" );
+	}
+	if ( broken == check->loggedViolation || ( !broken && pending ) || svs.time < check->nextWatchLogTime ) {
+		return;
+	}
+	check->loggedViolation = broken;
+	check->nextWatchLogTime = svs.time + CVAR_WATCH_LOG_MSEC;
+	if ( broken ) {
+		Com_Printf( "%s" S_COLOR_WHITE " breaks the cvar rules (not enforced): %s\n", cl->name, why );
+	} else {
+		Com_Printf( "%s" S_COLOR_WHITE " keeps the cvar rules again (not enforced)\n", cl->name );
+	}
+}
+
+/*
+==================
 SV_NeedsNewerClient
 
 Whether a client breaks the rules by not being able to report its cvars,
@@ -948,7 +992,8 @@ CVAR_WARNING_MSEC, and kick it once its grace is used up
 (SV_CvarTimeLeft); tell it, and the server console, when it keeps them
 again (but not while a rule can't be judged yet), also when the
 violation they were told of ended as it left the game (SV_CvarGuardFrame)
-for a map load or restart.
+for a map load or restart; the console also when it ended as enforcement
+was turned off. With sv_cvarEnforce 0 only watch (SV_WatchCvarRules).
 ==================
 */
 static void SV_WarnOrKick( client_t *cl ) {
@@ -962,6 +1007,12 @@ static void SV_WarnOrKick( client_t *cl ) {
 	}
 
 	why = SV_CvarViolation( cl, &pending );
+	if ( !sv_cvarEnforce->integer ) {
+		SV_WatchCvarRules( cl, why, pending );
+		return;
+	}
+	check->nextWatchLogTime = 0;
+
 	if ( !why ) {
 		// what it broke is over, also while a rule can't be judged yet,
 		// so that breaking the rules again meanwhile starts a new
@@ -1116,13 +1167,22 @@ void SV_CvarGuardFrame( void ) {
 		if ( !SV_IsGuardedClient( cl ) ) {
 			// ask again once it is in the game, and use no grace while
 			// it is out of it (nor for the time a map_restart skips:
-			// every client is out of the game from the restart on)
+			// every client is out of the game from the restart on; none
+			// at all if the rules are only watched: enforcement may have
+			// been turned off this frame). What the console was told
+			// stays, so that with the rules only watched one who still
+			// breaks them after a map change isn't reported again
+			// (enforced, they are, with their new time to fix them).
 			cl->cvarCheck.firstQueryTime = 0;
 			cl->cvarCheck.nextQueryTime = 0;
 			// its packet rate waits for a window it is in for all of
 			cl->cvarCheck.measuring = qfalse;
 			cl->cvarCheck.packetsUnmeasured = qtrue;
-			SV_EndCvarViolation( cl );
+			if ( sv_cvarEnforce->integer ) {
+				SV_EndCvarViolation( cl );
+			} else {
+				cl->cvarCheck.violationTime = 0;
+			}
 			continue;
 		}
 		if ( svs.time - cl->lastPacketTime > CVAR_STALL_MSEC ) {
@@ -1206,7 +1266,11 @@ void SV_PlayerViolations_f( client_t *cl ) {
 	}
 
 	SV_SyncCvarCheck( cl );
-	SV_ViolationsLine( cl, "Cvar rules (%i s of grace per connection to fix broken ones):", SV_CvarGraceMsec() / 1000 );
+	if ( sv_cvarEnforce->integer ) {
+		SV_ViolationsLine( cl, "Cvar rules (%i s of grace per connection to fix broken ones):", SV_CvarGraceMsec() / 1000 );
+	} else {
+		SV_ViolationsLine( cl, "Cvar rules (the server watches them but doesn't enforce them):" );
+	}
 	for ( i = 0, rule = svCvarRules; i < svNumCvarRules; i++, rule++ ) {
 		suffix[0] = 0;
 		if ( rule == svMaxPacketsRule && check->packetRate > 0 ) {
@@ -1262,14 +1326,20 @@ void SV_PlayerViolations_f( client_t *cl ) {
 		SV_ViolationsLine( cl, "The rules are checked once you are in the game." );
 	} else if ( why && SV_NeedsNewerClient( cl ) ) {
 		// no setting fixes it: the line above says why
-		SV_ViolationsLine( cl, "^3You will be kicked in %i s.", MAX( ( SV_CvarTimeLeft( cl ) + 999 ) / 1000, 0 ) );
+		if ( sv_cvarEnforce->integer ) {
+			SV_ViolationsLine( cl, "^3You will be kicked in %i s.", MAX( ( SV_CvarTimeLeft( cl ) + 999 ) / 1000, 0 ) );
+		} else {
+			SV_ViolationsLine( cl, "^3Your client breaks the rules." );
+		}
+	} else if ( why && !sv_cvarEnforce->integer ) {
+		SV_ViolationsLine( cl, "^3Your settings break the rules: ^7%s.", why );
 	} else if ( why ) {
 		SV_ViolationsLine( cl, "^3Your settings break the rules: ^7%s. Fix them within %i s or you will be kicked.",
 						   why, MAX( ( SV_CvarTimeLeft( cl ) + 999 ) / 1000, 0 ) );
 	} else if ( pending ) {
 		SV_ViolationsLine( cl, "Waiting for %s.", svMaxPacketsRule && check->packetsUnmeasured
 						   ? "your packet rate to be measured" : "your client's answers" );
-	} else if ( check->usedMsec ) {
+	} else if ( check->usedMsec && sv_cvarEnforce->integer ) {
 		SV_ViolationsLine( cl, "^2Your settings keep the rules%s^7 (%i s of grace left).",
 						   unreported ? " the server checks" : "",
 						   MAX( ( SV_CvarTimeLeft( cl ) + 999 ) / 1000, 0 ) );
@@ -1321,10 +1391,15 @@ static void SV_Violations_f( void ) {
 		why = SV_CvarViolation( cl, &pending );
 		if ( why ) {
 			if ( !count++ ) {
-				Com_Printf( "Players breaking the cvar rules:\n" );
+				Com_Printf( "Players breaking the cvar rules%s:\n",
+							sv_cvarEnforce->integer ? "" : " (not enforced: sv_cvarEnforce 0)" );
 			}
-			Com_Printf( "%2i %s" S_COLOR_WHITE ": %i s left: %s\n", i, cl->name,
-						MAX( ( SV_CvarTimeLeft( cl ) + 999 ) / 1000, 0 ), why );
+			if ( sv_cvarEnforce->integer ) {
+				Com_Printf( "%2i %s" S_COLOR_WHITE ": %i s left: %s\n", i, cl->name,
+							MAX( ( SV_CvarTimeLeft( cl ) + 999 ) / 1000, 0 ), why );
+			} else {
+				Com_Printf( "%2i %s" S_COLOR_WHITE ": %s\n", i, cl->name, why );
+			}
 		}
 		if ( !( cl->netcaps & NETCAP_CVAR_CHECK ) ) {
 			unchecked++;
@@ -1347,6 +1422,7 @@ SV_InitCvarGuard
 void SV_InitCvarGuard( void ) {
 	sv_cvarGrace = Cvar_Get( "sv_cvarGrace", "30", CVAR_ARCHIVE );
 	sv_cvarUnchecked = Cvar_Get( "sv_cvarUnchecked", "1", CVAR_ARCHIVE );
+	sv_cvarEnforce = Cvar_Get( "sv_cvarEnforce", "1", CVAR_ARCHIVE );
 	Cmd_AddCommand( "sv_cvar", SV_Cvar_f );
 	Cmd_AddCommand( "sv_cvarClear", SV_CvarClear_f );
 	Cmd_AddCommand( "violations", SV_Violations_f );
