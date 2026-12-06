@@ -870,6 +870,11 @@ typedef enum {
 
 } entity_event_t;
 
+// the parm of a player's EV_FIRE_WEAPON from PM_Weapon, for cgame
+// (CG_EntityEvent); older servers send 0
+#define FIRE_PARM_ARTILLERY     1   // an artillery call through binoculars, no shot
+#define FIRE_PARM_SHOT          2
+
 // NOTE: this must be synched with the text list below
 
 // new (10/18/00)

@@ -2554,7 +2554,7 @@ static void PM_Weapon( void ) {
 
 				if ( pm->ps->grenadeTimeLeft <= 100 ) { // give two frames advance notice so there's time to launch and detonate
 					pm->ps->grenadeTimeLeft = 100;
-					PM_AddEvent( EV_FIRE_WEAPON );
+					BG_AddPredictableEventToPlayerstate( EV_FIRE_WEAPON, FIRE_PARM_SHOT, pm->ps );
 					pm->ps->weaponTime = 1600;
 					return;
 				}
@@ -2726,12 +2726,12 @@ static void PM_Weapon( void ) {
 	// player is zooming - no fire
 	// JPW NERVE in MP, LT needs to zoom to call artillery
 	if ( pm->ps->eFlags & EF_ZOOMING ) {
-#ifdef GAMEDLL
+		// FireWeapon calls the artillery for the event; cgame predicts it
+		// too, and shows no shot for it (CG_EntityEvent)
 		if ( pm->gametype != GT_SINGLE_PLAYER ) {
 			pm->ps->weaponTime += 500;
-			PM_AddEvent( EV_FIRE_WEAPON );
+			BG_AddPredictableEventToPlayerstate( EV_FIRE_WEAPON, FIRE_PARM_ARTILLERY, pm->ps );
 		}
-#endif
 		return;
 	}
 
@@ -2997,7 +2997,7 @@ static void PM_Weapon( void ) {
 	if ( PM_WeaponClipEmpty( pm->ps->weapon ) ) {
 		PM_AddEvent( EV_FIRE_WEAPON_LASTSHOT );
 	} else {
-		PM_AddEvent( EV_FIRE_WEAPON );
+		BG_AddPredictableEventToPlayerstate( EV_FIRE_WEAPON, FIRE_PARM_SHOT, pm->ps );
 	}
 
 	// the Panzerfaust pushes its shooter back (not the cast AI characters,
