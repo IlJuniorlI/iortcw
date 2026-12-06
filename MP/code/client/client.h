@@ -97,7 +97,13 @@ typedef struct {
 	int p_cmdNumber;            // cl.cmdNumber when packet was sent
 	int p_serverTime;           // usercmd->serverTime when packet was sent
 	int p_realtime;             // cls.realtime when packet was sent
+	qboolean p_sent;            // sent since the gamestate: cls.realtime can be 0
 } outPacket_t;
+
+// more than PACKET_BACKUP, so the ping estimate in CL_ParseSnapshot
+// covers a round trip of up to a second at 125 packets/s
+#define OUT_PACKET_BACKUP   128
+#define OUT_PACKET_MASK     ( OUT_PACKET_BACKUP - 1 )
 
 // the parseEntities array must be large enough to hold PACKET_BACKUP frames of
 // entities, so that when a delta compressed message arives from the server
@@ -144,7 +150,7 @@ typedef struct {
 	int cmdNumber;                  // incremented each frame, because multiple
 									// frames may need to be packed into a single packet
 
-	outPacket_t outPackets[PACKET_BACKUP];  // information about each packet we have sent out
+	outPacket_t outPackets[OUT_PACKET_BACKUP];  // information about each packet we have sent out
 
 	// the client maintains its own idea of view angles, which are
 	// sent to the server each frame.  It is cleared to 0 upon entering each level.
