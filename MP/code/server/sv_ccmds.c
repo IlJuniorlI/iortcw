@@ -317,6 +317,7 @@ static void SV_MapRestart_f( void ) {
 	int worldspawnflags;            // DHM - Nerve
 	int nextgt;                     // DHM - Nerve
 	sharedEntity_t  *world;
+	int skipStart;
 
 	// make sure we aren't restarting twice in the same frame
 	if ( com_frameTime == sv.serverId ) {
@@ -419,6 +420,8 @@ static void SV_MapRestart_f( void ) {
 
 	SV_RestartGameProgs();
 
+	skipStart = svs.time;
+
 	// run a few frames to allow everything to settle
 	for (i = 0; i < 3; i++)
 	{
@@ -473,6 +476,8 @@ static void SV_MapRestart_f( void ) {
 	VM_Call( gvm, GAME_RUN_FRAME, sv.time );
 	sv.time += 100;
 	svs.time += 100;
+
+	SV_SkipPingTime( svs.time - skipStart );
 
 	Cvar_Set( "sv_serverRestarting", "0" );
 }
