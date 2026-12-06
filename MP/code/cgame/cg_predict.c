@@ -485,6 +485,133 @@ static void CG_TouchTriggerPrediction( void ) {
 
 /*
 =================
+Smooth view under fixed physics
+
+Under g_decoupleFps (pmove_fixed), prediction rounds the latest command
+up to the next pmove_msec step, so the predicted origin only changes
+once per step and runs up to a step ahead of the command; at frame rates
+above the step rate the view judders. The view is drawn instead at the
+blend of the last two steps given by the latest command's own time. The
+offset to that point is kept in cg.smoothViewOffset and only added to
+the view origin, which the first-person weapon and the sound listener
+follow. The predicted state itself, the player entity and everything
+prediction feeds are left as they are.
+
+The origin at the step before the last comes from the state the last
+advancing command started from: as is when that was one step back, or
+from running a copy of the command to that step when it ran more than
+one. The copy runs before the real Pmove, so bg_pmove's globals end up
+as without smoothing.
+=================
+*/
+static pmove_t cg_smoothPmove;
+static playerState_t cg_smoothPs;
+static pmoveExt_t cg_smoothPmext;
+
+typedef struct {
+	qboolean valid;
+	int stepTime;               // the newest step, where the prediction ends
+	int prevTime;               // the step before it
+	vec3_t prevOrigin;          // predicted origin at prevTime
+	int prevEventSequence;      // and eventSequence
+} smoothStep_t;
+
+/*
+=================
+CG_SmoothFixedPhysics
+
+Whether to blend the view this frame; the state is the prediction's start.
+=================
+*/
+static qboolean CG_SmoothFixedPhysics( const playerState_t *ps ) {
+	if ( !cgs.decoupleFps || !cg_pmove.pmove_fixed || !cg_smoothFixedPhysics.integer ) {
+		return qfalse;
+	}
+	if ( ps->pm_type != PM_NORMAL || ( ps->pm_flags & ( PMF_FOLLOW | PMF_LIMBO ) )
+		 || ( ps->eFlags & EF_MG42_ACTIVE ) ) {
+		return qfalse;
+	}
+	return qtrue;
+}
+
+/*
+=================
+CG_SmoothStepFrom
+
+Called just before the Pmove that runs to step->stepTime, with the
+state it starts from: record the origin at step->prevTime.
+=================
+*/
+static void CG_SmoothStepFrom( smoothStep_t *step ) {
+	const playerState_t *ps = cg_pmove.ps;
+
+	if ( ps->commandTime == step->prevTime ) {
+		VectorCopy( ps->origin, step->prevOrigin );
+		step->prevEventSequence = ps->eventSequence;
+	} else if ( ps->commandTime < step->prevTime ) {
+		cg_smoothPmove = cg_pmove;
+		cg_smoothPs = *ps;
+		cg_smoothPmext = *cg_pmove.pmext;
+		cg_smoothPmove.ps = &cg_smoothPs;
+		cg_smoothPmove.pmext = &cg_smoothPmext;
+		cg_smoothPmove.cmd.serverTime = step->prevTime;
+		Pmove( &cg_smoothPmove );
+		if ( cg_smoothPs.commandTime != step->prevTime ) {
+			return;
+		}
+		VectorCopy( cg_smoothPs.origin, step->prevOrigin );
+		step->prevEventSequence = cg_smoothPs.eventSequence;
+	} else {
+		// not on the step grid; draw the predicted origin
+		return;
+	}
+	step->valid = qtrue;
+}
+
+/*
+=================
+CG_SmoothViewOffset
+
+After prediction: set cg.smoothViewOffset to the blend between the two
+steps at the latest command's time.
+=================
+*/
+static void CG_SmoothViewOffset( const smoothStep_t *step, int cmdTime ) {
+	const playerState_t *ps = &cg.predictedPlayerState;
+	vec3_t back;
+	float f;
+	int seq, event;
+
+	// no blend across a jump: after a server teleport, prediction starts
+	// from the snapshot that has it, and cg.hyperspace is set when the
+	// prediction touches a trigger_teleport
+	if ( !step->valid || ps->commandTime != step->stepTime || cg.hyperspace ) {
+		return;
+	}
+	VectorSubtract( step->prevOrigin, ps->origin, back );
+	// CG_StepOffset already lowers the view by a step up and raises it
+	// back over STEP_TIME: blending the step's height as well would take
+	// the view below where it started
+	seq = step->prevEventSequence;
+	if ( seq < ps->eventSequence - MAX_EVENTS ) {
+		seq = ps->eventSequence - MAX_EVENTS;
+	}
+	for ( ; seq < ps->eventSequence; seq++ ) {
+		event = ps->events[seq & ( MAX_EVENTS - 1 )];
+		if ( event >= EV_STEP_4 && event <= EV_STEP_16 ) {
+			back[2] = 0;
+			break;
+		}
+	}
+	f = (float)( cmdTime - step->prevTime ) / ( step->stepTime - step->prevTime );
+	if ( f <= 0 || f >= 1 ) {
+		return;
+	}
+	VectorScale( back, 1.0f - f, cg.smoothViewOffset );
+}
+
+/*
+=================
 CG_PredictPlayerState
 
 Generates cg.predictedPlayerState for the current cg.time
@@ -517,8 +644,11 @@ void CG_PredictPlayerState( void ) {
 	usercmd_t oldestCmd;
 	usercmd_t latestCmd;
 	vec3_t deltaAngles = { 0 };
+	qboolean smooth;
+	smoothStep_t step;
 
 	cg.hyperspace = qfalse; // will be set if touching a trigger_teleport
+	VectorClear( cg.smoothViewOffset );
 
 	// if this is the first frame we must guarantee
 	// predictedPlayerState is valid even if there is some
@@ -623,6 +753,12 @@ void CG_PredictPlayerState( void ) {
 
 	cg_pmove.pmove_fixed = pmove_fixed.integer;
 	cg_pmove.pmove_msec = pmove_msec.integer;
+
+	// the step the latest command rounds up to, and the one before
+	smooth = CG_SmoothFixedPhysics( &cg.predictedPlayerState );
+	memset( &step, 0, sizeof( step ) );
+	step.stepTime = ( ( latestCmd.serverTime + pmove_msec.integer - 1 ) / pmove_msec.integer ) * pmove_msec.integer;
+	step.prevTime = step.stepTime - pmove_msec.integer;
 
 //----(SA)	added
 	// restore persistant client-side playerstate variables before doing the pmove
@@ -761,6 +897,11 @@ void CG_PredictPlayerState( void ) {
 		cg_pmove.medicChargeTime = cg_medicChargeTime.integer;
 		// -NERVE - SMF
 
+		if ( smooth && !step.valid && cg_pmove.cmd.serverTime == step.stepTime
+			 && cg_pmove.ps->commandTime < step.stepTime ) {
+			CG_SmoothStepFrom( &step );
+		}
+
 		Pmove( &cg_pmove );
 
 		moved = qtrue;
@@ -778,6 +919,10 @@ void CG_PredictPlayerState( void ) {
 			CG_Printf( "not moved\n" );
 		}
 		return;
+	}
+
+	if ( smooth ) {
+		CG_SmoothViewOffset( &step, latestCmd.serverTime );
 	}
 
 	// adjust for the movement of the groundentity

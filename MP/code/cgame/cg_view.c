@@ -1194,6 +1194,8 @@ static int CG_CalcViewValues( void ) {
 		cg.refdef.vieworg[2] = ps->origin[2];
 	} else {
 		VectorCopy( ps->origin, cg.refdef.vieworg );
+		// view only: between the last two fixed physics steps
+		VectorAdd( cg.refdef.vieworg, cg.smoothViewOffset, cg.refdef.vieworg );
 	}
 	VectorCopy( ps->viewangles, cg.refdefViewAngles );
 

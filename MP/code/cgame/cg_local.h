@@ -758,6 +758,12 @@ typedef struct {
 	int predictedErrorTime;
 	vec3_t predictedError;
 
+	// under g_decoupleFps (pmove_fixed), the view is drawn at the latest
+	// command's time, between the last two fixed steps: this view-only
+	// offset takes the predicted origin there (CG_PredictPlayerState,
+	// cg_smoothFixedPhysics)
+	vec3_t smoothViewOffset;
+
 	int eventSequence;
 	int predictableEvents[MAX_PREDICTED_EVENTS];
 
@@ -1501,6 +1507,7 @@ typedef struct {
 	// parsed from serverinfo
 	gametype_t gametype;
 	int antilag;
+	qboolean decoupleFps;                   // g_decoupleFps: movement in fixed 8 ms steps
 
 	// Rafael gameskill
 	gameskill_t gameskill;
@@ -1637,6 +1644,7 @@ extern vmCvar_t cg_debugEvents;
 extern vmCvar_t cg_drawSpreadScale;
 extern vmCvar_t cg_railTrailTime;
 extern vmCvar_t cg_errorDecay;
+extern vmCvar_t cg_smoothFixedPhysics;
 extern vmCvar_t cg_nopredict;
 extern vmCvar_t cg_noPlayerAnims;
 extern vmCvar_t cg_showmiss;
