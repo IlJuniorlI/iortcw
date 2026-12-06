@@ -179,37 +179,61 @@ void PM_ClipVelocity( vec3_t in, vec3_t normal, vec3_t out, float overbounce ) {
 
 /*
 ========================
+PM_Hash
+
+Mixes the bits, so that times close together get unrelated values
+========================
+*/
+static unsigned int PM_Hash( unsigned int x ) {
+	x ^= x >> 16;
+	x *= 0x7feb352du;
+	x ^= x >> 15;
+	x *= 0x846ca68bu;
+	x ^= x >> 16;
+	return x;
+}
+
+/*
+========================
 PM_ExertSound
 
-plays random exertion sound when sprint key is press
+plays random exertion sound when sprint key is press, at most every
+500 ms and never the same one twice in a row. The time and the last
+sound are the player's own (pmext; every player on the server shared
+them), and the choice comes from the command's time and the player's
+number, so cgame predicts the sound the server plays
 ========================
 */
 static void PM_ExertSound( void ) {
+	pmoveExt_t *ext = pm->pmext;
 	int rval;
-	static int oldexerttime = 0;
-	static int oldexertcnt = 0;
 
-	if ( pm->cmd.serverTime > oldexerttime + 500 ) {
-		oldexerttime = pm->cmd.serverTime;
+	// the cast AI's movement simulation has no pmext and plays nothing
+	if ( !ext ) {
+		return;
+	}
+
+	if ( pm->cmd.serverTime > ext->exertTime + 500 ) {
+		ext->exertTime = pm->cmd.serverTime;
 	} else {
 		return;
 	}
 
-	rval = rand() % 3;
+	rval = PM_Hash( PM_Hash( (unsigned int)pm->cmd.serverTime ) + (unsigned int)pm->ps->clientNum ) % 3;
 
-	if ( oldexertcnt != rval ) {
-		oldexertcnt = rval;
+	if ( ext->exertSound != rval ) {
+		ext->exertSound = rval;
 	} else {
-		oldexertcnt++;
+		ext->exertSound++;
 	}
 
-	if ( oldexertcnt > 2 ) {
-		oldexertcnt = 0;
+	if ( ext->exertSound > 2 ) {
+		ext->exertSound = 0;
 	}
 
-	if ( oldexertcnt == 1 ) {
+	if ( ext->exertSound == 1 ) {
 		PM_AddEvent( EV_EXERT2 );
-	} else if ( oldexertcnt == 2 ) {
+	} else if ( ext->exertSound == 2 ) {
 		PM_AddEvent( EV_EXERT3 );
 	} else {
 		PM_AddEvent( EV_EXERT1 );

@@ -513,13 +513,14 @@ static void CG_TouchTriggerPrediction( void ) {
 =================
 Pmove state the server doesn't send
 
-Pmove keeps some state in the player state that snapshots don't carry
-(weapHeat[], releasedFire): the server keeps it for each player from
-command to command, but cgame started every prediction from zero. Keep
-what each predicted command ended with, and start the next prediction
-from the entry for the snapshot's last command, when the fields the
-snapshot does carry show that prediction matched the server's. Commands
-run the same on both sides, so the state is then exactly the server's.
+Pmove keeps some state that snapshots don't carry (weapHeat[] and
+releasedFire in the player state, the exertion sound's in pmoveExt_t):
+the server keeps it for each player from command to command, but cgame
+started each prediction without it. Keep what each predicted command
+ended with, and start the next prediction from the entry for the
+snapshot's last command when the fields the snapshot does carry show
+that prediction matched the server's. Commands run the same on both
+sides, so the state is then exactly the server's.
 =================
 */
 typedef struct {
@@ -536,11 +537,24 @@ typedef struct {
 
 	int weapHeat[WP_NUM_WEAPONS];
 	qboolean releasedFire;      // the pistols' quick re-fire
+	int exertTime;
+	int exertSound;
 } predictCarry_t;
 
 static predictCarry_t cg_predictCarry[CMD_BACKUP];
 
-static void CG_StorePredictCarry( int cmdNum, const playerState_t *ps ) {
+// the exertion state the last prediction started from, and the snapshot
+// command time it started at: another prediction from the same snapshot
+// that the ring has no entry for starts from it again (after a spawn the
+// spawn snapshot's own command has none: it was predicted before the
+// spawn cleared the ring)
+static struct {
+	int commandTime;
+	int exertTime;
+	int exertSound;
+} cg_predictStart;
+
+static void CG_StorePredictCarry( int cmdNum, const playerState_t *ps, const pmoveExt_t *pmext ) {
 	predictCarry_t *c = &cg_predictCarry[cmdNum & CMD_MASK];
 
 	c->valid = qtrue;
@@ -553,23 +567,31 @@ static void CG_StorePredictCarry( int cmdNum, const playerState_t *ps ) {
 	c->teleportBit = ps->eFlags & EF_TELEPORT_BIT;
 	memcpy( c->weapHeat, ps->weapHeat, sizeof( c->weapHeat ) );
 	c->releasedFire = ps->releasedFire;
+	c->exertTime = pmext->exertTime;
+	c->exertSound = pmext->exertSound;
 }
 
 /*
 =================
 CG_RestorePredictCarry
 
-ps is the snapshot's player state the prediction starts from, current
-the newest command, spawned set when the player spawned since the last
-prediction or the map restarted: ClientSpawn cleared the server's copy
+ps is the snapshot's player state the prediction starts from, pmext
+the prediction's, current the newest command, spawned set when the
+player spawned since the last prediction or the map restarted:
+ClientSpawn cleared the server's copy
 =================
 */
-static void CG_RestorePredictCarry( playerState_t *ps, int current, qboolean spawned ) {
-	const predictCarry_t *c;
+static void CG_RestorePredictCarry( playerState_t *ps, pmoveExt_t *pmext, int current, qboolean spawned ) {
+	const predictCarry_t *c, *found = NULL;
 	int cmdNum, maxHeat, heat;
 
 	if ( spawned ) {
 		memset( cg_predictCarry, 0, sizeof( cg_predictCarry ) );
+		pmext->exertTime = 0;
+		pmext->exertSound = 0;
+		cg_predictStart.commandTime = ps->commandTime;
+		cg_predictStart.exertTime = 0;
+		cg_predictStart.exertSound = 0;
 	}
 
 	// the newest command that ended at the snapshot's command time
@@ -578,16 +600,31 @@ static void CG_RestorePredictCarry( playerState_t *ps, int current, qboolean spa
 		if ( !c->valid || c->cmdNum != cmdNum || c->commandTime > ps->commandTime ) {
 			continue;
 		}
-		if ( c->commandTime < ps->commandTime ) {
-			break;
+		if ( c->commandTime == ps->commandTime ) {
+			found = c;
 		}
-		if ( c->weapon != ps->weapon || c->weaponTime != ps->weaponTime
-			 || c->weaponstate != ps->weaponstate || c->curWeapHeat != ps->curWeapHeat
-			 || c->teleportBit != ( ps->eFlags & EF_TELEPORT_BIT ) ) {
-			break;
-		}
-		memcpy( ps->weapHeat, c->weapHeat, sizeof( c->weapHeat ) );
-		ps->releasedFire = c->releasedFire;
+		break;
+	}
+
+	// the exertion sound's state as that command left it, even when the
+	// prediction went wrong: the last prediction's own state is from
+	// commands after the snapshot's
+	if ( found ) {
+		pmext->exertTime = found->exertTime;
+		pmext->exertSound = found->exertSound;
+	} else if ( ps->commandTime == cg_predictStart.commandTime ) {
+		pmext->exertTime = cg_predictStart.exertTime;
+		pmext->exertSound = cg_predictStart.exertSound;
+	}
+	cg_predictStart.commandTime = ps->commandTime;
+	cg_predictStart.exertTime = pmext->exertTime;
+	cg_predictStart.exertSound = pmext->exertSound;
+
+	if ( found && found->teleportBit == ( ps->eFlags & EF_TELEPORT_BIT )
+		 && found->weapon == ps->weapon && found->weaponTime == ps->weaponTime
+		 && found->weaponstate == ps->weaponstate && found->curWeapHeat == ps->curWeapHeat ) {
+		memcpy( ps->weapHeat, found->weapHeat, sizeof( found->weapHeat ) );
+		ps->releasedFire = found->releasedFire;
 		return;
 	}
 
@@ -837,7 +874,7 @@ void CG_PredictPlayerState( void ) {
 
 	// a spawn as CG_TransitionPlayerState sees it, which calls CG_Respawn
 	// only after this prediction
-	CG_RestorePredictCarry( &cg.predictedPlayerState, current, cg.mapRestart
+	CG_RestorePredictCarry( &cg.predictedPlayerState, &cg.pmext, current, cg.mapRestart
 		|| cg.predictedPlayerState.clientNum != oldPlayerState.clientNum
 		|| cg.predictedPlayerState.persistant[PERS_SPAWN_COUNT] != oldPlayerState.persistant[PERS_SPAWN_COUNT] );
 
@@ -908,7 +945,7 @@ void CG_PredictPlayerState( void ) {
 
 		startTime = cg_pmove.ps->commandTime;
 		Pmove( &cg_pmove );
-		CG_StorePredictCarry( cmdNum, cg_pmove.ps );
+		CG_StorePredictCarry( cmdNum, cg_pmove.ps, cg_pmove.pmext );
 
 		moved = qtrue;
 		latestRan = ( cg_pmove.ps->commandTime != startTime );

@@ -279,6 +279,11 @@ typedef struct {
 	float varc, harc;
 	vec3_t centerangles;
 
+	// sprint exertion sounds: the command time of the last one and which
+	// it was (see PM_ExertSound)
+	int exertTime;
+	int exertSound;
+
 } pmoveExt_t;   // data used both in client and server - store it here
 // generally useful for data you want to manipulate in bg_* and cgame, or bg_* and game
 // instead of playerstate to prevent different engine versions of playerstate between XP and MP
