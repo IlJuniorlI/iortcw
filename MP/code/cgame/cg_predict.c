@@ -540,7 +540,10 @@ typedef struct {
 	int prevTime;               // the step before it
 	vec3_t prevOrigin;          // predicted origin at prevTime
 	int prevEventSequence;      // and eventSequence
+	vec3_t back;                // prevOrigin minus the predicted origin at stepTime
 } smoothStep_t;
+
+static smoothStep_t cg_lastSmoothStep;  // of the last frame that predicted
 
 /*
 =================
@@ -614,7 +617,7 @@ static void CG_SmoothViewOffset( const smoothStep_t *step, int cmdTime ) {
 	if ( !step->valid || ps->commandTime != step->stepTime || cg.hyperspace ) {
 		return;
 	}
-	VectorSubtract( step->prevOrigin, ps->origin, back );
+	VectorCopy( step->back, back );
 	// CG_StepOffset already lowers the view by a step up and raises it
 	// back over STEP_TIME: blending the step's height as well would take
 	// the view below where it started
@@ -942,7 +945,22 @@ void CG_PredictPlayerState( void ) {
 		if ( cg_showmiss.integer ) {
 			CG_Printf( "not moved\n" );
 		}
-		return;
+		// the snapshot has already run the newest command's step: blend
+		// from the step before it as the frame that predicted it did
+		if ( cg_lastSmoothStep.stepTime == step.stepTime
+			 && !cg.thisFrameTeleport && !cg.nextFrameTeleport ) {
+			step = cg_lastSmoothStep;
+		}
+	} else {
+		// keep the blend as an offset: the snapshot that runs this step
+		// can have the player elsewhere by what only the server moved (a
+		// mover, a push), which the mover adjustment below doesn't cover
+		if ( step.valid && cg.predictedPlayerState.commandTime == step.stepTime ) {
+			VectorSubtract( step.prevOrigin, cg.predictedPlayerState.origin, step.back );
+		} else {
+			step.valid = qfalse;
+		}
+		cg_lastSmoothStep = step;
 	}
 
 	if ( smooth ) {
@@ -954,7 +972,10 @@ void CG_PredictPlayerState( void ) {
 		cg.predictedPlayerState.groundEntityNum,
 		cg.physicsTime, cg.time, cg.predictedPlayerState.origin, cg.predictedPlayerState.viewangles, cg.predictedPlayerState.viewangles);
 
-	// fire events and other transition triggered things
+	// fire events and other transition triggered things, also on frames
+	// that predict no command: the next frame compares against this
+	// state, so a respawn, damage or server event the snapshot brought
+	// would never be seen
 	CG_TransitionPlayerState( &cg.predictedPlayerState, &oldPlayerState );
 }
 
