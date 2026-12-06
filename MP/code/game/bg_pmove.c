@@ -51,6 +51,7 @@ float Com_GetFlamethrowerRange( void ) {
 
 pmove_t     *pm;
 pml_t pml;
+static int pmStartTime;     // ps->commandTime when Pmove started the command
 
 // movement parameters
 float pm_stopspeed = 100;
@@ -3037,6 +3038,14 @@ static void PM_Weapon( void ) {
 			// avoid exploiting centerview to go around the spread
 			pm->pmext->blockCenterViewTime = pm->cmd.serverTime + 1000;
 			aimSpreadScaleAdd = 100;
+
+			// the kick from the following steps, see PM_SniperKick
+			if ( pm->decoupleFps ) {
+				pm->pmext->sniperShotTime = pm->cmd.serverTime;
+				pm->pmext->sniperShotView[PITCH] = pm->ps->viewangles[PITCH];
+				pm->pmext->sniperShotView[YAW] = pm->ps->viewangles[YAW];
+				pm->pmext->sniperShotTeleport = pm->ps->eFlags & EF_TELEPORT_BIT;
+			}
 		} else {
 			aimSpreadScaleAdd = 20;
 		}
@@ -3752,6 +3761,195 @@ void PM_Sprint( void ) {
 }
 
 /*
+==============
+PM_KickHash
+
+Mixes the bits, so that shots close in time get unrelated kicks
+==============
+*/
+static unsigned int PM_KickHash( unsigned int x ) {
+	x ^= x >> 16;
+	x *= 0x7feb352du;
+	x ^= x >> 15;
+	x *= 0x846ca68bu;
+	x ^= x >> 16;
+	return x;
+}
+
+/*
+==============
+PM_KickRandom
+
+0 to 1, from the high bits of a linear congruential generator
+==============
+*/
+static float PM_KickRandom( unsigned int *seed ) {
+	*seed = *seed * 69069u + 1u;
+	return ( *seed >> 16 ) / 65536.0f;
+}
+
+/*
+==============
+PM_SniperKickView
+
+g_decoupleFps: the view time ms after a sniper rifle shot, or qfalse
+once the kick is over.
+
+Without g_decoupleFps, ClientThink_real kicks the view once per command,
+by the time since the shot stepping in 50 ms frames, so the kick grows
+with the client's frame rate. This is the kick a 125 fps client gets:
+one command every 8 ms after the shot, each kicked as ClientThink_real
+kicks it in the frame it falls in. Where the shot falls in its frame and
+the random parts come from the shot time and client number, so the
+client predicts the same kick, and it doesn't depend on how the time is
+cut into steps.
+==============
+*/
+#define SNIPER_KICK_CMD_MSEC    8       // the 125 fps client the kick follows
+#define SNIPER_KICK_FRAME_MSEC  50      // the 20 Hz frames it was tuned on
+#define SNIPER_KICK_FRAMES      7       // frames 0 to RIFLE_SHAKE_TIME (300 ms)
+
+// 2 * cos( 2.5 * frameTime / 300 ): pitch kick per command
+static const float sniperKickPitch[SNIPER_KICK_FRAMES] = {
+	2.000000f, 1.828886f, 1.344824f, 0.630645f, -0.191447f, -0.980780f, -1.602287f
+};
+// 0.5 * cos( 1 - frameTime * 3 / 300 ), integer division: yaw kick per
+// command, times the shot's muzzle yaw
+static const float sniperKickYaw[SNIPER_KICK_FRAMES] = {
+	0.270151f, 0.270151f, 0.500000f, 0.500000f, 0.270151f, 0.270151f, -0.208073f
+};
+
+static qboolean PM_SniperKickView( const playerState_t *ps, const pmoveExt_t *pmext, int time, vec3_t view ) {
+	unsigned int seed;
+	int phase, cmdTime, frame;
+	float muzzleYaw, pitchRand, yawRand;
+	const float pitchMax = SHORT2ANGLE( 16000 );    // as PM_UpdateViewAngles
+
+	seed = PM_KickHash( PM_KickHash( (unsigned int)pmext->sniperShotTime ) + (unsigned int)ps->clientNum );
+	phase = (int)( PM_KickRandom( &seed ) * SNIPER_KICK_FRAME_MSEC );
+	muzzleYaw = ( PM_KickRandom( &seed ) * 2.0f - 1.0f ) * 0.5f;
+
+	view[PITCH] = pmext->sniperShotView[PITCH];
+	view[YAW] = pmext->sniperShotView[YAW];
+	view[ROLL] = 0;
+
+	for ( cmdTime = SNIPER_KICK_CMD_MSEC; cmdTime <= time; cmdTime += SNIPER_KICK_CMD_MSEC ) {
+		frame = ( phase + cmdTime ) / SNIPER_KICK_FRAME_MSEC;
+		if ( frame >= SNIPER_KICK_FRAMES ) {
+			return qfalse;
+		}
+
+		pitchRand = PM_KickRandom( &seed );
+		yawRand = PM_KickRandom( &seed ) * 2.0f - 1.0f;
+
+		view[PITCH] -= sniperKickPitch[frame];
+		view[YAW] += muzzleYaw * sniperKickYaw[frame];
+		// the random parts stop in the last frame
+		if ( frame < SNIPER_KICK_FRAMES - 1 ) {
+			view[PITCH] -= 0.25f * pitchRand;
+			view[YAW] += 0.5f * yawRand;
+		}
+
+		if ( view[PITCH] > pitchMax ) {
+			view[PITCH] = pitchMax;
+		} else if ( view[PITCH] < -pitchMax ) {
+			view[PITCH] = -pitchMax;
+		}
+	}
+
+	return qtrue;
+}
+
+/*
+==============
+PM_SniperKickAt
+
+g_decoupleFps: the view the sniper rifle's kick holds at time, or qfalse
+if it holds none then: no shot, the kick over, or a player it doesn't
+apply to.
+==============
+*/
+static qboolean PM_SniperKickAt( const playerState_t *ps, const pmoveExt_t *pmext, int time, vec3_t view ) {
+	if ( !pmext->sniperShotTime ) {
+		return qfalse;
+	}
+
+	// from the end of the step that fired, where the view is the shot's
+	time -= pmext->sniperShotTime;
+	if ( time < 0 || time >= SNIPER_KICK_FRAMES * SNIPER_KICK_FRAME_MSEC ) {
+		return qfalse;
+	}
+
+	if ( ps->pm_type != PM_NORMAL || ps->stats[STAT_HEALTH] <= 0
+		 || ( ps->pm_flags & ( PMF_LIMBO | PMF_TIME_LOCKPLAYER ) )
+		 || ( ps->eFlags & EF_MG42_ACTIVE ) ) {
+		return qfalse;
+	}
+
+	// a teleport since the shot set a new view; keep it
+	if ( ( ps->eFlags & EF_TELEPORT_BIT ) != pmext->sniperShotTeleport ) {
+		return qfalse;
+	}
+
+	return PM_SniperKickView( ps, pmext, time, view );
+}
+
+/*
+==============
+PM_SniperKickHoldsView
+
+g_decoupleFps: whether the sniper rifle's kick holds the view at
+ps->commandTime, where the last movement step ended. The server only
+sets the view in steps, so until the next step the view stays as the
+kick left it, whatever the mouse does.
+==============
+*/
+qboolean PM_SniperKickHoldsView( const playerState_t *ps, const pmoveExt_t *pmext ) {
+	vec3_t view;
+
+	return PM_SniperKickAt( ps, pmext, ps->commandTime, view );
+}
+
+/*
+==============
+PM_SniperKick
+
+g_decoupleFps: hold the view on the sniper rifle's kick after a shot.
+As with the kick from ClientThink_real, the mouse doesn't move the view
+until the kick is over; then it moves on from where the kick left it.
+A teleport ends the kick, so the player keeps the view it set.
+
+Also as there, the kick starts with the command after the shot's: the
+server fires along the view the whole command leaves (FireWeapon runs
+after Pmove), so the later steps of the shot's command keep the view it
+was fired with.
+
+The shot stays in pmoveExt_t after the kick: client prediction may run
+the kick's steps again from an older snapshot.
+==============
+*/
+static void PM_SniperKick( void ) {
+	vec3_t view;
+	int angle, i;
+
+	// fired in this command, or prediction running from before the shot
+	if ( pm->pmext->sniperShotTime > pmStartTime ) {
+		return;
+	}
+
+	if ( !PM_SniperKickAt( pm->ps, pm->pmext, pm->cmd.serverTime, view ) ) {
+		return;
+	}
+
+	// as SetClientViewAngle, but rounded
+	for ( i = 0; i < 2; i++ ) {
+		angle = (int)( view[i] * 65536 / 360 + ( view[i] < 0 ? -0.5f : 0.5f ) );
+		pm->ps->delta_angles[i] = angle - pm->cmd.angles[i];
+		pm->ps->viewangles[i] = SHORT2ANGLE( (short)angle );
+	}
+}
+
+/*
 ================
 PmoveSingle
 
@@ -3889,6 +4087,10 @@ void PmoveSingle( pmove_t *pmove ) {
 		if ( !( pm->ps->pm_flags & PMF_LIMBO ) ) { // JPW NERVE
 			PM_UpdateViewAngles( pm->ps, &pm->cmd, pm->trace ); //----(SA)	modified
 
+		}
+
+		if ( pm->decoupleFps ) {
+			PM_SniperKick();
 		}
 	}
 	AngleVectors( pm->ps->viewangles, pml.forward, pml.right, pml.up );
@@ -4086,6 +4288,9 @@ int Pmove( pmove_t *pmove ) {
 			viewRate = PM_ViewTurn( fromAngles ) * 1000.0f / ( cmdTime - fromTime );
 		}
 	}
+
+	// for PM_SniperKick
+	pmStartTime = startTime;
 
 //	startedTorsoAnim = -1;
 //	startedLegAnim = -1;

@@ -796,7 +796,8 @@ void CG_PredictPlayerState( void ) {
 		// get the previous command
 		trap_GetUserCmd( cmdNum - 1, &cg_pmove.oldcmd );
 
-		if ( cg_pmove.pmove_fixed ) {
+		if ( cg_pmove.pmove_fixed
+			 && !( cg_pmove.decoupleFps && PM_SniperKickHoldsView( cg_pmove.ps, cg_pmove.pmext ) ) ) {
 			PM_UpdateViewAngles( cg_pmove.ps, &cg_pmove.cmd, CG_Trace );
 		}
 

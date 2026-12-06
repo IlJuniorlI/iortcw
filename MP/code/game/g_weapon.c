@@ -2416,7 +2416,8 @@ void FireWeapon( gentity_t *ent ) {
 	case WP_SNIPERRIFLE:
 		Bullet_Fire( ent, SNIPER_SPREAD * aimSpreadScale, SNIPER_DAMAGE );
 // JPW NERVE -- added muzzle flip in multiplayer
-		if ( g_gametype.integer != GT_SINGLE_PLAYER ) {
+		// (with g_decoupleFps, pmove kicks the view instead: PM_SniperKick)
+		if ( g_gametype.integer != GT_SINGLE_PLAYER && !g_decoupleFps.integer ) {
 			VectorCopy( ent->client->ps.viewangles,viewang );
 //			viewang[PITCH] -= 6; // handled in clientthink instead
 			ent->client->sniperRifleMuzzleYaw = crandom() * 0.5; // used in clientthink

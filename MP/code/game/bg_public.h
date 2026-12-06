@@ -286,6 +286,13 @@ typedef struct {
 	int stepAnglesCmdTime;
 	int stepAngles[2];
 
+	// g_decoupleFps sniper rifle kick: the time of the step that fired
+	// the shot (0 for none), the view it was fired with and the player's
+	// EF_TELEPORT_BIT then (see PM_SniperKick)
+	int sniperShotTime;
+	float sniperShotView[2];
+	int sniperShotTeleport;
+
 } pmoveExt_t;   // data used both in client and server - store it here
 // generally useful for data you want to manipulate in bg_* and cgame, or bg_* and game
 // instead of playerstate to prevent different engine versions of playerstate between XP and MP
@@ -327,7 +334,8 @@ typedef struct {
 	int pmove_fixed;
 	int pmove_msec;
 
-	// g_decoupleFps: aim spread per movement step, as a 125 fps client gets it
+	// g_decoupleFps: aim spread and sniper rifle kick per movement step,
+	// as a 125 fps client gets them
 	qboolean decoupleFps;
 	int unroundedTime;              // cmd.serverTime before pmove_fixed rounded it up, 0 if not known
 
@@ -340,6 +348,7 @@ typedef struct {
 // if a full pmove isn't done on the client, you can just update the angles
 void PM_UpdateViewAngles( playerState_t * ps, usercmd_t * cmd, void( trace ) ( trace_t * results, const vec3_t start, const vec3_t mins, const vec3_t maxs, const vec3_t end, int passEntityNum, int contentMask ) );
 int Pmove( pmove_t *pmove );
+qboolean PM_SniperKickHoldsView( const playerState_t *ps, const pmoveExt_t *pmext );
 
 //===================================================================================
 
