@@ -667,9 +667,9 @@ to ease the jerk.
 =================
 */
 void CG_PredictPlayerState( void ) {
-	int cmdNum, current, first;
+	int cmdNum, current, first, startTime;
 	playerState_t oldPlayerState;
-	qboolean moved;
+	qboolean moved, latestRan;
 	usercmd_t oldestCmd;
 	usercmd_t latestCmd;
 	vec3_t deltaAngles = { 0 };
@@ -801,8 +801,7 @@ void CG_PredictPlayerState( void ) {
 
 	// find the first command the server hasn't run yet, walking back from
 	// the newest; older ones would only be skipped below, and there can be
-	// CMD_BACKUP of them. The server only updates the view angles when it
-	// runs a command, so these don't need the pmove_fixed view update either.
+	// CMD_BACKUP of them
 	for ( first = current; first > current - CMD_BACKUP + 1; first-- ) {
 		usercmd_t cmd;
 
@@ -814,16 +813,14 @@ void CG_PredictPlayerState( void ) {
 
 	// run cmds
 	moved = qfalse;
+	latestRan = qfalse;
 	for ( cmdNum = first ; cmdNum <= current ; cmdNum++ ) {
 		// get the command
 		trap_GetUserCmd( cmdNum, &cg_pmove.cmd );
 		// get the previous command
 		trap_GetUserCmd( cmdNum - 1, &cg_pmove.oldcmd );
 
-		if ( cg_pmove.pmove_fixed
-			 && !( cg_pmove.decoupleFps && PM_SniperKickHoldsView( cg_pmove.ps, cg_pmove.pmext ) ) ) {
-			PM_UpdateViewAngles( cg_pmove.ps, &cg_pmove.cmd, CG_Trace );
-		}
+		latestRan = qfalse;
 
 		// don't do anything if the time is before the snapshot player time
 		if ( cg_pmove.cmd.serverTime <= cg.predictedPlayerState.commandTime ) {
@@ -929,9 +926,11 @@ void CG_PredictPlayerState( void ) {
 			CG_SmoothStepFrom( &step );
 		}
 
+		startTime = cg_pmove.ps->commandTime;
 		Pmove( &cg_pmove );
 
 		moved = qtrue;
+		latestRan = ( cg_pmove.ps->commandTime != startTime );
 
 		// add push trigger movement effects
 		CG_TouchTriggerPrediction();
@@ -939,6 +938,20 @@ void CG_PredictPlayerState( void ) {
 
 	if ( cg_showmiss.integer > 1 ) {
 		CG_Printf( "[%i : %i] ", cg_pmove.cmd.serverTime, cg.time );
+	}
+
+	// With pmove_fixed, a command that ends inside a step already run
+	// runs nothing, on the server too, so the view would only follow the
+	// mouse once per step. Show the newest command's angles, worked out
+	// on a copy, so the view update's other effects (lean, delta_angles
+	// from the pitch and MG42 limits) stay in the steps, as on the server.
+	if ( cg_pmove.pmove_fixed && !latestRan
+		 && !( cg_pmove.decoupleFps && PM_SniperKickHoldsView( cg_pmove.ps, cg_pmove.pmext ) ) ) {
+		playerState_t viewPs = cg.predictedPlayerState;
+		usercmd_t viewCmd = latestCmd;
+
+		PM_UpdateViewAngles( &viewPs, &viewCmd, CG_Trace );
+		VectorCopy( viewPs.viewangles, cg.predictedPlayerState.viewangles );
 	}
 
 	if ( !moved ) {
