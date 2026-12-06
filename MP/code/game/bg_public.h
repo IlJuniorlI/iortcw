@@ -335,7 +335,8 @@ typedef struct {
 	int pmove_msec;
 
 	// g_decoupleFps: aim spread and sniper rifle kick per movement step,
-	// as a 125 fps client gets them
+	// as a 125 fps client gets them, and the mounted MG42's turn limit
+	// over the whole command
 	qboolean decoupleFps;
 	int unroundedTime;              // cmd.serverTime before pmove_fixed rounded it up, 0 if not known
 

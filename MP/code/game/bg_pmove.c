@@ -52,6 +52,8 @@ float Com_GetFlamethrowerRange( void ) {
 pmove_t     *pm;
 pml_t pml;
 static int pmStartTime;     // ps->commandTime when Pmove started the command
+static vec3_t pmStartViewAngles;    // and ps->viewangles
+static int pmStartDeltaYaw;         // and ps->delta_angles[YAW]
 
 // movement parameters
 float pm_stopspeed = 100;
@@ -3410,9 +3412,27 @@ void PM_UpdateViewAngles( playerState_t *ps, usercmd_t *cmd, void( trace ) ( tra
 		float yaw, oldYaw;
 		float degsSec = MG42_YAWSPEED;
 		float arcMin, arcMax, arcDiff;
+		float frametime = pml.frametime;
 
 		yaw = ps->viewangles[YAW];
 		oldYaw = oldViewAngles[YAW];
+		if ( pm->decoupleFps && ps == pm->ps && cmd == &pm->cmd ) {
+			// in Pmove's steps (only PmoveSingle passes pm's own state and
+			// command; cgame's view updates outside Pmove don't, and the
+			// pmStart values are stale there): every step of a command
+			// aims at the same angles, and one that reaches the limit
+			// moves delta_angles to keep the view there, so the next would
+			// aim where it stopped and a command could turn only one
+			// step's worth. Aim each step at the command's angles with the
+			// delta_angles it started with, and limit the turn from where
+			// it started, over its steps so far, so the gun turns as fast
+			// at any frame rate
+			ps->delta_angles[YAW] = pmStartDeltaYaw;
+			temp = cmd->angles[YAW] + pmStartDeltaYaw;
+			yaw = ps->viewangles[YAW] = SHORT2ANGLE( temp );
+			oldYaw = pmStartViewAngles[YAW];
+			frametime = ( ps->commandTime - pmStartTime ) * 0.001f;
+		}
 
 		if ( yaw - oldYaw > 180 ) {
 			yaw -= 360;
@@ -3422,15 +3442,15 @@ void PM_UpdateViewAngles( playerState_t *ps, usercmd_t *cmd, void( trace ) ( tra
 		}
 
 		if ( yaw > oldYaw ) {
-			if ( yaw - oldYaw > degsSec * pml.frametime ) {
-				ps->viewangles[YAW] = oldYaw + degsSec * pml.frametime;
+			if ( yaw - oldYaw > degsSec * frametime ) {
+				ps->viewangles[YAW] = oldYaw + degsSec * frametime;
 
 				// Set delta_angles properly
 				ps->delta_angles[YAW] = ANGLE2SHORT( ps->viewangles[YAW] ) - cmd->angles[YAW];
 			}
 		} else if ( oldYaw > yaw ) {
-			if ( oldYaw - yaw > degsSec * pml.frametime ) {
-				ps->viewangles[YAW] = oldYaw - degsSec * pml.frametime;
+			if ( oldYaw - yaw > degsSec * frametime ) {
+				ps->viewangles[YAW] = oldYaw - degsSec * frametime;
 
 				// Set delta_angles properly
 				ps->delta_angles[YAW] = ANGLE2SHORT( ps->viewangles[YAW] ) - cmd->angles[YAW];
@@ -4291,8 +4311,10 @@ int Pmove( pmove_t *pmove ) {
 		}
 	}
 
-	// for PM_SniperKick
+	// for PM_SniperKick and the MG42 turn limit
 	pmStartTime = startTime;
+	VectorCopy( pm->ps->viewangles, pmStartViewAngles );
+	pmStartDeltaYaw = pm->ps->delta_angles[YAW];
 
 //	startedTorsoAnim = -1;
 //	startedLegAnim = -1;
