@@ -1102,7 +1102,10 @@ LAGOMETER
 ===============================================================================
 */
 
-#define LAG_SAMPLES     128
+// The graphs draw one sample per screen pixel of their width: 48 times
+// the scale from 640x480, so 144 at 1920x1080 and 288 at 3840x2160
+// (fewer with cg_fixedAspect).
+#define LAG_SAMPLES     512
 
 
 typedef struct {
@@ -1248,7 +1251,7 @@ static void CG_DrawLagometer( void ) {
 	vscale = range / MAX_LAGOMETER_RANGE;
 
 	// draw the frame interpoalte / extrapolate graph
-	for ( a = 0 ; a < aw ; a++ ) {
+	for ( a = 0 ; a < aw && a < LAG_SAMPLES ; a++ ) {
 		i = ( lagometer.frameCount - 1 - a ) & ( LAG_SAMPLES - 1 );
 		v = lagometer.frameSamples[i];
 		v *= vscale;
@@ -1278,7 +1281,7 @@ static void CG_DrawLagometer( void ) {
 	range = ah / 2;
 	vscale = range / MAX_LAGOMETER_PING;
 
-	for ( a = 0 ; a < aw ; a++ ) {
+	for ( a = 0 ; a < aw && a < LAG_SAMPLES ; a++ ) {
 		i = ( lagometer.snapshotCount - 1 - a ) & ( LAG_SAMPLES - 1 );
 		v = lagometer.snapshotSamples[i];
 		if ( v > 0 ) {
