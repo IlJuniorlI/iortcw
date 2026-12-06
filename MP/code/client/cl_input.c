@@ -968,8 +968,12 @@ void CL_WritePacket( void ) {
 	// write the last reliable message we received
 	MSG_WriteLong( &buf, clc.serverCommandSequence );
 
-	// write any unacknowledged clientCommands
-	for ( i = clc.reliableAcknowledge + 1 ; i <= clc.reliableSequence ; i++ ) {
+	// write the unacknowledged clientCommands, oldest first, while 8 KB of
+	// the packet is left: the next one (about 1.3 KB at most) and the rest
+	// of the packet (movement commands and VoIP data, under 3 KB) always
+	// fit, and those left out go in later packets, as the server
+	// acknowledges these
+	for ( i = clc.reliableAcknowledge + 1 ; i <= clc.reliableSequence && buf.cursize < MAX_MSGLEN - 8192 ; i++ ) {
 		MSG_WriteByte( &buf, clc_clientCommand );
 		MSG_WriteLong( &buf, i );
 		MSG_WriteString( &buf, clc.reliableCommands[ i & ( MAX_RELIABLE_COMMANDS - 1 ) ] );
