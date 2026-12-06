@@ -1509,14 +1509,15 @@ static int SV_UDPHeaderSize( const client_t *client )
 ====================
 SV_ClientRate
 
-The client's rate after sv_maxRate and sv_minRate
+The client's rate after the sv_cvar rule for rate, then sv_maxRate and
+sv_minRate
 ====================
 */
 int SV_ClientRate( client_t *client )
 {
 	int rate;
 
-	rate = client->rate;
+	rate = SV_ClampRate( client->rate );
 
 	if(sv_maxRate->integer)
 	{

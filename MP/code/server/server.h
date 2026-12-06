@@ -475,6 +475,13 @@ void SV_PacketSent( client_t *client, qboolean waited );
 void SV_NetStatsReceived( client_t *client, int size );
 
 //
+// sv_cvarguard.c
+//
+void SV_InitCvarGuard( void );
+int SV_ClampRate( int rate );
+int SV_ClampSnaps( int snaps );
+
+//
 // sv_init.c
 //
 void SV_SetConfigstring( int index, const char *val );

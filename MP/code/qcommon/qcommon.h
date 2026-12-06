@@ -151,6 +151,13 @@ NET
 #define NETCAP_HIGH_FPS         1
 #define NETCAPS                 "1"     // the bits above, as the cvar value
 
+// a server's cvar rules (sv_cvar) name at most CVAR_CHECK_MAX cvars, each
+// name shorter than CVAR_CHECK_NAME_LEN, and compare values of up to
+// CVAR_CHECK_VALUE_LEN - 1 characters
+#define CVAR_CHECK_MAX          64
+#define CVAR_CHECK_NAME_LEN     32
+#define CVAR_CHECK_VALUE_LEN    64
+
 #define  MAX_SNAPSHOT_ENTITIES  256
 
 #define PORT_ANY            -1

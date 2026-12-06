@@ -847,12 +847,13 @@ void SV_SendClientSnapshot( client_t *client ) {
 SV_ClientSnapshotMsec
 
 The interval between snapshots for a client: the snapshots per second it
-asked for, raised to sv_snapsMin and capped at sv_fps. A client that
-sent no "snaps" value gets 50 ms, or sv_snapsMin if that is higher.
+asked for, within the sv_cvar rule for snaps, raised to sv_snapsMin and
+capped at sv_fps. A client that sent no "snaps" value counts as 20 for the
+rule; with no rule it gets 50 ms, or sv_snapsMin if that is higher.
 =======================
 */
 static int SV_ClientSnapshotMsec( const client_t *cl ) {
-	int snaps = cl->snapsRequested;
+	int snaps = SV_ClampSnaps( cl->snapsRequested );
 
 	if ( snaps < 1 ) {
 		if ( sv_snapsMin->integer <= 0 ) {
