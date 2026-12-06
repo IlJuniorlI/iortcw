@@ -3755,7 +3755,9 @@ void PM_Sprint( void ) {
 		// JPW NERVE -- in multiplayer, recharge faster for top 75% of sprint bar
 		// (for people that *just* use it for jumping, not sprint) this code was
 		// mucked about with to eliminate client-side framerate-dependancy in wolf single player
-#ifdef GAMEDLL
+		// The recharge depends only on the step, so cgame predicts it too:
+		// without it, the predicted stamina fell behind the server's, and
+		// near empty the prediction ran where the server sprinted.
 		if ( pm->ps->powerups[PW_NOFATIGUE] ) { // (SA) recharge at 2x with stamina powerup
 			pm->ps->sprintTime += 10;
 		} else {
@@ -3769,7 +3771,6 @@ void PM_Sprint( void ) {
 			}
 			// jpw
 		}
-#endif // GAMEDLL
 		if ( pm->ps->sprintTime > 20000 ) {
 			pm->ps->sprintTime = 20000;
 		}
