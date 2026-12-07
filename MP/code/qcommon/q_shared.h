@@ -45,6 +45,7 @@ If you have questions concerning this license or the applicable additional terms
 #ifdef STANDALONE
   #define PRODUCT_NAME			"iofoo3"
   #define BASEGAME			"foobar"
+  #define DEFAULT_FSGAME		""
   #define CLIENT_WINDOW_TITLE     	"changeme"
   #define CLIENT_WINDOW_MIN_TITLE 	"changeme2"
   #define HOMEPATH_NAME_UNIX		".foo"
@@ -64,6 +65,10 @@ If you have questions concerning this license or the applicable additional terms
   #define PRODUCT_NAME			"wolfOSP"
   #define OLD_PRODUCT_NAME		"Wolf"
   #define BASEGAME			"main"
+  // the mod folder wolfOSP starts in: fs_game's default. A server
+  // still sets its own (a client follows it, and goes back to this
+  // one when it disconnects); +set fs_game "" runs RtCW itself.
+  #define DEFAULT_FSGAME		"osp"
   #define CLIENT_WINDOW_TITLE     	"wolfOSP"
   #define CLIENT_WINDOW_MIN_TITLE 	"wolfOSP"
 #ifdef USE_XDG

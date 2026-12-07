@@ -3575,7 +3575,7 @@ static void FS_Startup( const char *gameName ) {
 		homePath = fs_basepath->string;
 	}
 	fs_homepath = Cvar_Get ("fs_homepath", homePath, CVAR_INIT|CVAR_PROTECTED );
-	fs_gamedirvar = Cvar_Get( "fs_game", "", CVAR_INIT | CVAR_SYSTEMINFO );
+	fs_gamedirvar = Cvar_Get( "fs_game", DEFAULT_FSGAME, CVAR_INIT | CVAR_SYSTEMINFO );
 
 	if (!gameName[0]) {
 		Cvar_ForceReset( "com_basegame" );
@@ -3585,7 +3585,8 @@ static void FS_Startup( const char *gameName ) {
 		// This is the standard base game. Servers and clients should
 		// use "" and not the standard basegame name because this messes
 		// up pak file negotiation and lots of other stuff
-		Cvar_ForceReset( "fs_game" );
+		// (wolfOSP: "", not fs_game's default, which is a mod's folder)
+		Cvar_Set( "fs_game", "" );
 	}
 
 	if (FS_InvalidGameDir(gameName)) {
