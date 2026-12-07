@@ -42,6 +42,8 @@ If you have questions concerning this license or the applicable additional terms
 // a client that sends nothing for longer has stalled: its packet rate
 // isn't measured for the window (SV_CvarGuardNetStats)
 #define CVAR_STALL_MSEC         1000
+// how often a player may ask for their violations
+#define CVAR_VIOLATIONS_MSEC    1000
 
 static cvar_t *sv_cvarGrace;            // seconds to fix a broken rule before the kick
 static cvar_t *sv_cvarUnchecked;        // clients that can't answer may play
@@ -1012,8 +1014,8 @@ static void SV_WarnOrKick( client_t *cl ) {
 			SV_SendServerCommand( cl, "cp \"^3This server needs an up-to-date iortcw client:\n^7yours can't report its cvars.\nYou will be kicked in %i s.\n\"", left );
 			SV_SendServerCommand( cl, "print \"^3This server needs an up-to-date iortcw client: ^7yours can't report its cvars. You will be kicked in %i s.\n\"", left );
 		} else {
-			SV_SendServerCommand( cl, "cp \"^3Fix within %i s or be kicked:\n^7%s\n\"", left, why );
-			SV_SendServerCommand( cl, "print \"^3Your settings break the server's rules: ^7%s. Fix them within %i s or you will be kicked.\n\"",
+			SV_SendServerCommand( cl, "cp \"^3Fix within %i s or be kicked:\n^7%s\n/violations for details\n\"", left, why );
+			SV_SendServerCommand( cl, "print \"^3Your settings break the server's rules: ^7%s. Fix them within %i s or you will be kicked (/violations for details).\n\"",
 								  why, left );
 		}
 		check->warnedViolation = qtrue;
@@ -1134,6 +1136,209 @@ void SV_CvarGuardFrame( void ) {
 	}
 }
 
+// what the violations command tells a player, sent in print commands of
+// up to this many characters
+static char svViolationsText[900];
+
+/*
+==================
+SV_ViolationsFlush
+==================
+*/
+static void SV_ViolationsFlush( client_t *cl ) {
+	if ( svViolationsText[0] ) {
+		SV_SendServerCommand( cl, "print \"%s\"", svViolationsText );
+		svViolationsText[0] = 0;
+	}
+}
+
+/*
+==================
+SV_ViolationsLine
+==================
+*/
+static void QDECL SV_ViolationsLine( client_t *cl, const char *fmt, ... ) __attribute__ ((format (printf, 2, 3)));
+
+static void QDECL SV_ViolationsLine( client_t *cl, const char *fmt, ... ) {
+	char line[sizeof( svViolationsText ) - 1];
+	va_list argptr;
+
+	va_start( argptr, fmt );
+	Q_vsnprintf( line, sizeof( line ) - 1, fmt, argptr );
+	va_end( argptr );
+	Q_strcat( line, sizeof( line ), "\n" );
+
+	if ( strlen( svViolationsText ) + strlen( line ) >= sizeof( svViolationsText ) ) {
+		SV_ViolationsFlush( cl );
+	}
+	Q_strcat( svViolationsText, sizeof( svViolationsText ), line );
+}
+
+/*
+==================
+SV_PlayerViolations_f
+
+"violations" from a player: every rule, what it allows, the player's
+value and whether it breaks the rule, and how long they have to fix it
+==================
+*/
+void SV_PlayerViolations_f( client_t *cl ) {
+	cvarCheck_t *check = &cl->cvarCheck;
+	// a listen server's own player isn't asked (SV_IsGuardedClient)
+	const qboolean own = cl->netchan.remoteAddress.type == NA_LOOPBACK;
+	const qboolean answers = ( cl->netcaps & NETCAP_CVAR_CHECK ) && !own;
+	const cvarRule_t *rule;
+	const cvarAnswer_t *answer;
+	const char *why;
+	char suffix[64];
+	qboolean pending, unreported;
+	int i, used;
+
+	if ( svs.time < check->nextViolationsTime ) {
+		return;
+	}
+	check->nextViolationsTime = svs.time + CVAR_VIOLATIONS_MSEC;
+
+	if ( !svNumCvarRules ) {
+		SV_ViolationsLine( cl, "This server has no cvar rules." );
+		SV_ViolationsFlush( cl );
+		return;
+	}
+
+	SV_SyncCvarCheck( cl );
+	SV_ViolationsLine( cl, "Cvar rules (%i s of grace per connection to fix broken ones):", SV_CvarGraceMsec() / 1000 );
+	for ( i = 0, rule = svCvarRules; i < svNumCvarRules; i++, rule++ ) {
+		suffix[0] = 0;
+		if ( rule == svMaxPacketsRule && check->packetRate > 0 ) {
+			Com_sprintf( suffix, sizeof( suffix ), "; you sent %i packets/s%s", check->packetRate,
+						 check->packetsUnmeasured ? " when last measured"
+						 : check->lowPacketWindows >= 2 ? " ^1(too few)^7" : "" );
+		}
+
+		if ( rule == svRateRule || rule == svSnapsRule ) {
+			// what the player set (on a LAN cl->rate may be the server's
+			// choice), or the default for none (SV_UserinfoChanged)
+			const char *rate = Info_ValueForKey( cl->userinfo, "rate" );
+			int asked = rule == svRateRule ? ( *rate ? atoi( rate ) : 5000 )
+						: ( cl->snapsRequested < 1 ? 20 : cl->snapsRequested );
+			// as in SV_SendClientMessages
+			const char *lan = rule == svRateRule && sv_lanForceRate->integer
+							  && Sys_IsLANAddress( cl->netchan.remoteAddress )
+							  ? "; snapshots aren't rate-limited on a LAN" : "";
+
+			used = rule == svRateRule ? SV_ClientRate( cl ) : SV_ClientSnaps( cl );
+			if ( used != asked ) {
+				SV_ViolationsLine( cl, "  %s %i, taken as %i (allowed: %s)%s", rule->name, asked, used,
+								   SV_CvarRuleText( rule ), lan );
+			} else {
+				SV_ViolationsLine( cl, "  %s %i (allowed: %s)%s", rule->name, asked, SV_CvarRuleText( rule ), lan );
+			}
+			continue;
+		}
+
+		answer = &check->answers[i];
+		if ( !answers ) {
+			SV_ViolationsLine( cl, "  %s (allowed: %s)%s", rule->name, SV_CvarRuleText( rule ), suffix );
+		} else if ( answer->text[0] == '=' || answer->text[0] == '+' ) {
+			SV_ViolationsLine( cl, "  %s %s (allowed: %s)%s%s", rule->name, SV_CvarAnswerText( answer ),
+							   SV_CvarRuleText( rule ),
+							   SV_CvarRuleBroken( rule, answer ) ? " ^1breaks the rule^7" : "", suffix );
+		} else {
+			SV_ViolationsLine( cl, "  %s %s (allowed: %s)%s", rule->name,
+							   answer->text[0] ? "not reported" : "not answered yet", SV_CvarRuleText( rule ), suffix );
+		}
+	}
+
+	unreported = !answers && !own && SV_NumClientCvarRules();
+	if ( unreported ) {
+		SV_ViolationsLine( cl, "Your client can't report its cvars, so the server checks only what it sees itself%s.",
+						   sv_cvarUnchecked->integer ? "" : ", and needs an up-to-date iortcw client that can" );
+	}
+
+	why = SV_CvarViolation( cl, &pending );
+	if ( own ) {
+		SV_ViolationsLine( cl, "Your cvars aren't checked: you are the server's own player." );
+	} else if ( !SV_IsGuardedClient( cl ) ) {
+		SV_ViolationsLine( cl, "The rules are checked once you are in the game." );
+	} else if ( why && SV_NeedsNewerClient( cl ) ) {
+		// no setting fixes it: the line above says why
+		SV_ViolationsLine( cl, "^3You will be kicked in %i s.", MAX( ( SV_CvarTimeLeft( cl ) + 999 ) / 1000, 0 ) );
+	} else if ( why ) {
+		SV_ViolationsLine( cl, "^3Your settings break the rules: ^7%s. Fix them within %i s or you will be kicked.",
+						   why, MAX( ( SV_CvarTimeLeft( cl ) + 999 ) / 1000, 0 ) );
+	} else if ( pending ) {
+		SV_ViolationsLine( cl, "Waiting for %s.", svMaxPacketsRule && check->packetsUnmeasured
+						   ? "your packet rate to be measured" : "your client's answers" );
+	} else if ( check->usedMsec ) {
+		SV_ViolationsLine( cl, "^2Your settings keep the rules%s^7 (%i s of grace left).",
+						   unreported ? " the server checks" : "",
+						   MAX( ( SV_CvarTimeLeft( cl ) + 999 ) / 1000, 0 ) );
+	} else {
+		SV_ViolationsLine( cl, "^2Your settings keep the rules%s.", unreported ? " the server checks" : "" );
+	}
+	SV_ViolationsFlush( cl );
+}
+
+/*
+==================
+SV_Violations_f
+
+"violations" in the server console or rcon: the players breaking the
+rules and the time each has left. In a player's console, where the
+server isn't running, it goes to the server they play on.
+==================
+*/
+static void SV_Violations_f( void ) {
+	client_t *cl;
+	const char *why;
+	qboolean pending;
+	int i, count = 0, unchecked = 0;
+
+	if ( !com_sv_running->integer ) {
+		if ( !com_dedicated->integer ) {
+			CL_ForwardCommandToServer( Cmd_Cmd() );
+		} else {
+			Com_Printf( "Server is not running.\n" );
+		}
+		return;
+	}
+	if ( !svNumCvarRules ) {
+		Com_Printf( "No cvar rules.\n" );
+		return;
+	}
+
+	// first, so that what a rule change tells comes before the list
+	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++ ) {
+		if ( SV_IsGuardedClient( cl ) ) {
+			SV_SyncCvarCheck( cl );
+		}
+	}
+
+	for ( i = 0, cl = svs.clients; i < sv_maxclients->integer; i++, cl++ ) {
+		if ( !SV_IsGuardedClient( cl ) ) {
+			continue;
+		}
+		why = SV_CvarViolation( cl, &pending );
+		if ( why ) {
+			if ( !count++ ) {
+				Com_Printf( "Players breaking the cvar rules:\n" );
+			}
+			Com_Printf( "%2i %s" S_COLOR_WHITE ": %i s left: %s\n", i, cl->name,
+						MAX( ( SV_CvarTimeLeft( cl ) + 999 ) / 1000, 0 ), why );
+		}
+		if ( !( cl->netcaps & NETCAP_CVAR_CHECK ) ) {
+			unchecked++;
+		}
+	}
+	if ( !count ) {
+		Com_Printf( "No player breaks the cvar rules.\n" );
+	}
+	if ( unchecked && SV_NumClientCvarRules() ) {
+		Com_Printf( "%i player%s can't report their cvars%s.\n", unchecked, unchecked == 1 ? "" : "s",
+					sv_cvarUnchecked->integer ? " (sv_cvarUnchecked lets them play)" : "" );
+	}
+}
+
 /*
 ==================
 SV_InitCvarGuard
@@ -1144,4 +1349,5 @@ void SV_InitCvarGuard( void ) {
 	sv_cvarUnchecked = Cvar_Get( "sv_cvarUnchecked", "1", CVAR_ARCHIVE );
 	Cmd_AddCommand( "sv_cvar", SV_Cvar_f );
 	Cmd_AddCommand( "sv_cvarClear", SV_CvarClear_f );
+	Cmd_AddCommand( "violations", SV_Violations_f );
 }

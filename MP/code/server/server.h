@@ -205,6 +205,8 @@ typedef struct {
 	int lowPacketWindows;               // measured windows in a row it sent too few packets in
 	qboolean packetsUnmeasured;         // none measured since it entered the game, or the last
 										// one wasn't: the rule waits
+
+	int nextViolationsTime;             // svs.time it may ask for its violations again
 } cvarCheck_t;
 
 typedef struct client_s {
@@ -523,6 +525,7 @@ int SV_ClampSnaps( int snaps );
 void SV_CvarValues_f( client_t *cl );
 void SV_CvarGuardFrame( void );
 void SV_CvarGuardNetStats( int msec );
+void SV_PlayerViolations_f( client_t *cl );
 
 //
 // sv_init.c
@@ -578,6 +581,7 @@ void SV_WriteFrameToClient( client_t *client, msg_t *msg );
 void SV_SendMessageToClient( msg_t *msg, client_t *client, qboolean waited );
 void SV_SendClientMessages( void );
 void SV_SendClientSnapshot( client_t *client );
+int SV_ClientSnaps( const client_t *cl );
 
 //
 // sv_game.c

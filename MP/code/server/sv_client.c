@@ -1639,6 +1639,7 @@ static ucmd_t ucmds[] = {
 	{"stopdl", SV_StopDownload_f},
 	{"donedl", SV_DoneDownload_f},
 	{"cvarvalues", SV_CvarValues_f},
+	{"violations", SV_PlayerViolations_f},
 
 #ifdef USE_VOIP
 	{"voip", SV_Voip_f},
