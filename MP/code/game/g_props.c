@@ -4079,7 +4079,8 @@ void props_flamethrower_think( gentity_t *ent ) {
 
 			if ( ent->random ) {
 				rval = ent->random * 1000;
-				rnd = rand() % rval;
+				// under 1 ms: no delay, rather than a modulo by zero
+				rnd = rval ? rand() % rval : 0;
 			} else {
 				rnd = 0;
 			}
@@ -4107,7 +4108,8 @@ void props_flamethrower_use( gentity_t *ent, gentity_t *other, gentity_t *activa
 
 	if ( ent->random ) {
 		rval = ent->random * 1000;
-		rnd = rand() % rval;
+		// under 1 ms: no delay, rather than a modulo by zero
+		rnd = rval ? rand() % rval : 0;
 	} else {
 		rnd = 0;
 	}
