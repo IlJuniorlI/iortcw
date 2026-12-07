@@ -479,6 +479,9 @@ typedef struct {
 	clientConnected_t connected;
 	usercmd_t cmd;                  // we would lose angles if not persistant
 	usercmd_t oldcmd;               // previous command processed by pmove()
+	int cmdTime;                    // the time of the latest command, before
+									// pmove_fixed rounds cmd.serverTime up to the
+									// end of its step: the time the player saw
 	qboolean localClient;           // true if "ip" info key is "localhost"
 	qboolean initialSpawn;          // the first spawn should be at a cool location
 	qboolean predictItemPickup;     // based on cg_predictItems userinfo

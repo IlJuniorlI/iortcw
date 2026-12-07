@@ -843,6 +843,9 @@ void ClientThink_real( gentity_t *ent ) {
 //		G_Printf("serverTime >>>>>\n" );
 	}
 
+	// for antilag, before pmove_fixed rounds it below
+	client->pers.cmdTime = ucmd->serverTime;
+
 	msec = ucmd->serverTime - client->ps.commandTime;
 	// following others may result in bad times, but we still want
 	// to check for follow toggles

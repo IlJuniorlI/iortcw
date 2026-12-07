@@ -286,7 +286,9 @@ void G_HistoricalTrace( gentity_t* ent, trace_t *results, const vec3_t start, co
 		return;
 	}
 
-	G_AdjustClientPositions( ent, ent->client->pers.cmd.serverTime, qtrue );
+	// to the time the shooter saw, not to the end of the pmove_fixed step
+	// the shot's command was rounded up to
+	G_AdjustClientPositions( ent, ent->client->pers.cmdTime, qtrue );
 
 	G_AttachBodyParts( ent ) ;
 
