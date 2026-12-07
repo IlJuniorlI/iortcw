@@ -2617,6 +2617,13 @@ void props_flippy_blocked( gentity_t *ent, gentity_t *other ) {
 	float angle = ent->r.currentAngles[YAW];
 
 	if ( other->client ) {
+		// the push adds to the player's velocity every frame the table
+		// stays blocked: once per 50 ms frame of the 20 Hz clock, as at
+		// 20 Hz
+		if ( !G_OncePerReferenceFrame( &ent->blockedFrame ) ) {
+			return;
+		}
+
 		// shoot the player off of it
 		VectorCopy( ent->s.apos.trBase, angles );
 		angles[YAW] += angle;

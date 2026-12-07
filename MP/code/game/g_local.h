@@ -412,8 +412,9 @@ struct gentity_s {
 	int propPushTime;                       // chairs: level.time of the last touch that pushed it
 											// (0 once a think has used it)
 	vec3_t propPushDelta;                   // chairs: the velocity that touch gave it
-	int blockedFrame;                       // crushers: the 20 Hz frame they last hurt a
-											// blocker in (G_OncePerReferenceFrame)
+	int blockedFrame;                       // crushers, flipping tables: the 20 Hz frame
+											// they last hurt or pushed a blocker in
+											// (G_OncePerReferenceFrame)
 };
 
 // Ridah
