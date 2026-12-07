@@ -292,6 +292,29 @@ int G_SwitchBodyPartEntity( gentity_t* ent ) {
 	return ent - g_entities;
 }
 
+// The player the last G_HistoricalTrace's result hit where it had put it,
+// and that origin. G_Damage tests headshots once the players are back.
+static int historicalHitNum = ENTITYNUM_NONE;
+static vec3_t historicalHitOrigin;
+
+/*
+==============
+G_HistoricalHitOrigin
+
+IsHeadShot runs from G_Damage, after G_HistoricalTrace has put the
+players back where they are now. If the last G_HistoricalTrace hit ent
+where it had put it, gives that origin, once.
+==============
+*/
+qboolean G_HistoricalHitOrigin( gentity_t *ent, vec3_t origin ) {
+	if ( ent->s.number != historicalHitNum ) {
+		return qfalse;
+	}
+	historicalHitNum = ENTITYNUM_NONE;
+	VectorCopy( historicalHitOrigin, origin );
+	return qtrue;
+}
+
 #define POSITION_READJUST											\
 	if ( res != results->entityNum ) {							   \
 		VectorSubtract( end, start, dir );						  \
@@ -307,6 +330,8 @@ void G_HistoricalTrace( gentity_t* ent, trace_t *results, const vec3_t start, co
 	gentity_t *other;
 	int res;
 	vec3_t dir;
+
+	historicalHitNum = ENTITYNUM_NONE;
 
 	if ( !g_antilag.integer || !ent->client ) {
 		G_AttachBodyParts( ent ) ;
@@ -329,6 +354,11 @@ void G_HistoricalTrace( gentity_t* ent, trace_t *results, const vec3_t start, co
 	res = G_SwitchBodyPartEntity( &g_entities[results->entityNum] );
 	POSITION_READJUST
 
+	if ( results->entityNum < MAX_CLIENTS ) {
+		historicalHitNum = results->entityNum;
+		VectorCopy( g_entities[results->entityNum].r.currentOrigin, historicalHitOrigin );
+	}
+
 	G_DettachBodyParts();
 
 	G_AdjustClientPositions( ent, 0, qfalse );
@@ -340,6 +370,7 @@ void G_HistoricalTrace( gentity_t* ent, trace_t *results, const vec3_t start, co
 
 		// the line can meet the player's own head box first
 		if ( G_SwitchBodyPartEntity( &g_entities[tr.entityNum] ) != results->entityNum ) {
+			historicalHitNum = ENTITYNUM_NONE;
 			trap_Trace( results, start, mins, maxs, end, passEntityNum, contentmask );
 			res = G_SwitchBodyPartEntity( &g_entities[results->entityNum] );
 			POSITION_READJUST
