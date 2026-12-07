@@ -875,6 +875,16 @@ void ClientThink_real( gentity_t *ent ) {
 		ucmd->serverTime = ( ( ucmd->serverTime + pmove_msec.integer - 1 ) / pmove_msec.integer ) * pmove_msec.integer;
 		//if (ucmd->serverTime - client->ps.commandTime <= 0)
 		//	return;
+
+		// the move runs to the end of the step, so the timers
+		// (ClientTimerActions) count the time to there; counting only to
+		// the command's own time left out the rest of each step, which
+		// no later command in it covers (they don't run): a medic at
+		// 1000 fps regenerated an eighth as fast
+		msec = ucmd->serverTime - client->ps.commandTime;
+		if ( msec > 200 ) {
+			msec = 200;
+		}
 	}
 
 	//
