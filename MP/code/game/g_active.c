@@ -86,7 +86,7 @@ void P_DamageFeedback( gentity_t *player ) {
 	// pain_debounce_time also spaces lava hits (P_WorldEffects), so it is
 	// kept to the 20 Hz clock: see there
 	now = G_ReferenceFrameStart();
-	if ( ( now > player->pain_debounce_time ) && !( player->flags & FL_GODMODE ) && !( player->r.svFlags & SVF_CASTAI ) && !( player->s.powerups & PW_INVULNERABLE ) ) { //----(SA)
+	if ( ( now > player->pain_debounce_time ) && !( player->flags & FL_GODMODE ) && !( player->r.svFlags & SVF_CASTAI ) && !client->ps.powerups[PW_INVULNERABLE] ) { //----(SA)
 		player->pain_debounce_time = now + 700;
 		G_AddEvent( player, EV_PAIN, player->health );
 	}
