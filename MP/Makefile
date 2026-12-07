@@ -1809,6 +1809,7 @@ Q3OBJ = \
   $(B)/client/sv_ccmds.o \
   $(B)/client/sv_cvarguard.o \
   $(B)/client/sv_client.o \
+  $(B)/client/sv_ospstats.o \
   $(B)/client/sv_game.o \
   $(B)/client/sv_init.o \
   $(B)/client/sv_main.o \
@@ -2406,6 +2407,7 @@ Q3DOBJ = \
   $(B)/ded/sv_ccmds.o \
   $(B)/ded/sv_cvarguard.o \
   $(B)/ded/sv_game.o \
+  $(B)/ded/sv_ospstats.o \
   $(B)/ded/sv_init.o \
   $(B)/ded/sv_main.o \
   $(B)/ded/sv_net_chan.o \
@@ -2871,6 +2873,11 @@ $(B)/ded/%.o: $(ASMDIR)/%.c
 
 $(B)/ded/%.o: $(SDIR)/%.c
 	$(DO_DED_CC)
+
+# wolfOSP: the round stats files' numbers are worked out as ospstats.py's
+# (Python's floats), so no -ffast-math liberties in that file ("override":
+# release and debug set OPTIMIZE on the sub-make's command line)
+$(B)/client/sv_ospstats.o $(B)/ded/sv_ospstats.o : override OPTIMIZE += -fno-fast-math
 
 $(B)/ded/%.o: $(CMDIR)/%.c
 	$(DO_DED_CC)

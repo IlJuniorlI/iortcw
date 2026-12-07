@@ -532,6 +532,15 @@ void SV_CvarGuardNetStats( int msec );
 void SV_PlayerViolations_f( client_t *cl );
 
 //
+// sv_ospstats.c (wolfOSP: OSP round stats for rtcwPro's stats site)
+//
+void SV_InitOspStats( void );
+void SV_OspStatsGameOpen( const char *qpath, fileHandle_t f, fsMode_t mode );
+void SV_OspStatsGameWrite( const void *data, int len, fileHandle_t f );
+void SV_OspStatsGameClose( fileHandle_t f );
+void SV_OspStatsGameStarted( void );
+
+//
 // sv_init.c
 //
 void SV_SetConfigstring( int index, const char *val );

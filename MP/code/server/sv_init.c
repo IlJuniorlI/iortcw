@@ -916,6 +916,7 @@ void SV_Init( void ) {
 	sv_lanForceRate = Cvar_Get( "sv_lanForceRate", "1", CVAR_ARCHIVE );
 	sv_snapsMin = Cvar_Get( "sv_snapsMin", "0", CVAR_ARCHIVE );
 	SV_InitCvarGuard();
+	SV_InitOspStats();
 	Cvar_Get( "sv_netcaps", NETCAPS, CVAR_SERVERINFO | CVAR_ROM );
 
 	sv_banFile = Cvar_Get("sv_banFile", "serverbans.dat", CVAR_ARCHIVE);

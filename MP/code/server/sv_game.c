@@ -348,16 +348,26 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		return 0;
 
 	case G_FS_FOPEN_FILE:
-		return FS_FOpenFileByMode( VMA( 1 ), VMA( 2 ), args[3] );
+		{
+			int len = FS_FOpenFileByMode( VMA( 1 ), VMA( 2 ), args[3] );
+
+			// wolfOSP: round stats follow the game's g_log file
+			if ( VMA( 2 ) ) {
+				SV_OspStatsGameOpen( VMA( 1 ), *(fileHandle_t *)VMA( 2 ), args[3] );
+			}
+			return len;
+		}
 	case G_FS_READ:
 		FS_Read( VMA( 1 ), args[2], args[3] );
 		return 0;
 	case G_FS_WRITE:
+		SV_OspStatsGameWrite( VMA( 1 ), args[2], args[3] );
 		return FS_Write( VMA( 1 ), args[2], args[3] );
 	case G_FS_RENAME:
 		FS_Rename( VMA( 1 ), VMA( 2 ) );
 		return 0;
 	case G_FS_FCLOSE_FILE:
+		SV_OspStatsGameClose( args[1] );
 		FS_FCloseFile( args[1] );
 		return 0;
 	case G_FS_GETFILELIST:
@@ -910,6 +920,7 @@ void SV_ShutdownGameProgs( void ) {
 	VM_Call( gvm, GAME_SHUTDOWN, qfalse );
 	VM_Free( gvm );
 	gvm = NULL;
+	SV_OspStatsGameClose( 0 );
 }
 
 /*
@@ -934,6 +945,7 @@ static void SV_InitGameVM( qboolean restart ) {
 	// use the current msec count for a random seed
 	// init for this gamestate
 	VM_Call (gvm, GAME_INIT, sv.time, Com_Milliseconds(), restart);
+	SV_OspStatsGameStarted();
 }
 
 
