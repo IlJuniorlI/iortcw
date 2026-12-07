@@ -87,8 +87,16 @@ ifeq ($(COMPILE_ARCH),axp)
   COMPILE_ARCH=alpha
 endif
 
+# wolfOSP builds 32-bit x86 by default: OSP's game modules exist only as
+# 32-bit x86 binaries (qagame.mp.i386.so, qagame_mp_x86.dll, and the cgame
+# and ui in its client pk3), and an engine can only load native modules
+# built for its own architecture. Set ARCH=x86_64 to build 64-bit anyway.
 ifndef ARCH
-ARCH=$(COMPILE_ARCH)
+  ifeq ($(COMPILE_ARCH),x86_64)
+    ARCH=x86
+  else
+    ARCH=$(COMPILE_ARCH)
+  endif
 endif
 export ARCH
 

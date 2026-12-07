@@ -5,15 +5,15 @@
 Type:
 make
 
-Default is to build for your architecture, if you want to specify which architecture you want to build for use:
-ARCH=x86 make
-or
-ARCH-x86_64 make
+The default is 32-bit x86 (also on a 64-bit x86 system: OSP's game modules are
+32-bit only, and an engine loads only modules built for its own architecture).
+The 32-bit build needs gcc's 32-bit support (gcc-multilib). To build for another
+architecture use, for example:
+ARCH=x86_64 make
 
-To cross-compile for Windows, use the provided scripts:
+To cross-compile for Windows (32-bit), use the provided script:
 ./cross-make-mingw.sh
-or
-./cross-make-mingw64.sh
+(./cross-make-mingw64.sh builds 64-bit, which can't load OSP's modules)
 
 
 ***Compiling in a Windows environment***:
@@ -77,9 +77,10 @@ This will pull the iortcw trunk source.
 
 cd iortcw/MP
 
-ARCH=x86 make (to build 32bit binaries)
+make (builds 32bit x86 binaries, the default: OSP's game modules are 32bit
+      only, and an engine loads only modules built for its own architecture)
 or
-ARCH=x86_64 make (for 64bit binaries)
+ARCH=x86_64 make (for 64bit binaries, which can't load OSP's modules)
 
 Wait for build to complete.
 
