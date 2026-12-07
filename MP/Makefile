@@ -1,5 +1,5 @@
 #
-# iowolfmp Makefile
+# wolfOSP (iortcw multiplayer) Makefile
 #
 # GNU Make required
 #
@@ -129,19 +129,11 @@ VERSION=1.51d-MP
 endif
 
 ifndef CLIENTBIN
-  ifdef MINGW
-    CLIENTBIN=ioWolfMP
-  else
-    CLIENTBIN=iowolfmp
-  endif
+  CLIENTBIN=wolfOSP
 endif
 
 ifndef SERVERBIN
-  ifdef MINGW
-    SERVERBIN=ioWolfDED
-  else
-    SERVERBIN=iowolfded
-  endif
+  SERVERBIN=wolfOSPded
 endif
 
 ifndef BASEGAME

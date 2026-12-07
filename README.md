@@ -76,14 +76,14 @@ Makefile.local:
   * CFLAGS              - use this for custom CFLAGS
   * V                   - set to show cc command line when building
   * DEFAULT_BASEDIR     - extra path to search for main and such
-  * BUILD_SERVER        - build the 'iowolfded' server binary
-  * BUILD_CLIENT        - build the 'iowolfmp' client binary
+  * BUILD_SERVER        - build the 'wolfOSPded' server binary
+  * BUILD_CLIENT        - build the 'wolfOSP' client binary
   * BUILD_BASEGAME      - build the 'main' binaries
   * BUILD_GAME_SO       - build the game shared libraries
   * BUILD_GAME_QVM      - build the game qvms
   * BUILD_STANDALONE    - build binaries suited for stand-alone games
-  * SERVERBIN           - rename 'iowolfded' server binary
-  * CLIENTBIN           - rename 'iowolfmp' client binary
+  * SERVERBIN           - rename the 'wolfOSPded' server binary
+  * CLIENTBIN           - rename the 'wolfOSP' client binary
   * USE_RENDERER_DLOPEN - build and use the renderer in a library
   * USE_YACC            - use yacc to update code/tools/lcc/lburg/gram.c
   * BASEGAME            - rename 'main'

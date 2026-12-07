@@ -165,9 +165,9 @@ char *Sys_GetClipboardData(void)
 }
 
 #ifdef DEDICATED
-#	define PID_FILENAME "iowolfmp_server.pid"
+#	define PID_FILENAME "wolfOSP_server.pid"
 #else
-#	define PID_FILENAME "iowolfmp.pid"
+#	define PID_FILENAME "wolfOSP.pid"
 #endif
 
 /*
