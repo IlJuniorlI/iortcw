@@ -591,6 +591,7 @@ struct gclient_s {
 	int rewardTime;                 // clear the EF_AWARD_IMPRESSIVE, etc when time > this
 
 	int airOutTime;
+	int lavaFrame;                  // the 20 Hz frame lava last hurt in (P_WorldEffects)
 
 	int lastKillTime;               // for multiple kill rewards
 
@@ -873,6 +874,7 @@ void G_SetPeriodicThink( gentity_t *ent, int interval );
 int G_NextIntervalTime( int last, int interval );
 int G_ReferenceFrameTime( void );
 qboolean G_OncePerReferenceFrame( int *lastFrame );
+int G_ReferenceFrameStart( void );
 void AddRemap( const char *oldShader, const char *newShader, float timeOffset );
 const char *BuildShaderStateConfig( void );
 void G_SetAngle( gentity_t *ent, vec3_t angle );

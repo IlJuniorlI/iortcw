@@ -50,6 +50,7 @@ void P_DamageFeedback( gentity_t *player ) {
 	gclient_t   *client;
 	float count;
 	vec3_t angles;
+	int now;
 
 	client = player->client;
 	if ( client->ps.pm_type == PM_DEAD ) {
@@ -82,8 +83,11 @@ void P_DamageFeedback( gentity_t *player ) {
 	}
 
 	// play an apropriate pain sound
-	if ( ( level.time > player->pain_debounce_time ) && !( player->flags & FL_GODMODE ) && !( player->r.svFlags & SVF_CASTAI ) && !( player->s.powerups & PW_INVULNERABLE ) ) { //----(SA)
-		player->pain_debounce_time = level.time + 700;
+	// pain_debounce_time also spaces lava hits (P_WorldEffects), so it is
+	// kept to the 20 Hz clock: see there
+	now = G_ReferenceFrameStart();
+	if ( ( now > player->pain_debounce_time ) && !( player->flags & FL_GODMODE ) && !( player->r.svFlags & SVF_CASTAI ) && !( player->s.powerups & PW_INVULNERABLE ) ) { //----(SA)
+		player->pain_debounce_time = now + 700;
 		G_AddEvent( player, EV_PAIN, player->health );
 	}
 
@@ -187,8 +191,16 @@ void P_WorldEffects( gentity_t *ent ) {
 	//
 	// check for sizzle damage (move to pmove?)
 	//
+	// Lava hurts once pain_debounce_time is due, which the hit's pain
+	// sound (P_DamageFeedback) moves 700 ms on, but only when it is
+	// already past: at 20 Hz two hits came every 750 ms (700 apart, then
+	// 50). Other ticks changed that: two every 725 ms at 40, one every
+	// 704 at 125. Both checks use the start of the current 20 Hz frame,
+	// and lava hurts at most once in each such frame, which keeps 20 Hz's
+	// pattern at any tick.
 	if ( waterlevel && ( ent->watertype & CONTENTS_LAVA ) ) {
-		if ( ent->health > 0 && ent->pain_debounce_time <= level.time ) {
+		if ( ent->health > 0 && ent->pain_debounce_time <= G_ReferenceFrameStart()
+			 && G_OncePerReferenceFrame( &ent->client->lavaFrame ) ) {
 
 			if ( envirosuit ) {
 				G_AddEvent( ent, EV_POWERUP_BATTLESUIT, 0 );

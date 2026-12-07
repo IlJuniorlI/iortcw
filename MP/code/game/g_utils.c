@@ -835,6 +835,23 @@ qboolean G_OncePerReferenceFrame( int *lastFrame ) {
 
 /*
 ================
+G_ReferenceFrameStart
+
+The start of the current 50 ms frame of the 20 Hz clock, counted from
+level start (the frame G_OncePerReferenceFrame counts): level.time
+rounded down to it. For times kept to that clock, as a 20 Hz server's
+level.time was. At sv_fps 20 and below this is level.time.
+================
+*/
+int G_ReferenceFrameStart( void ) {
+	if ( level.tickMsec >= REFERENCE_FRAMEMSEC ) {
+		return level.time;
+	}
+	return level.time - ( level.time - level.startTime ) % REFERENCE_FRAMEMSEC;
+}
+
+/*
+================
 G_SetOrigin
 
 Sets the pos trajectory for a fixed position
