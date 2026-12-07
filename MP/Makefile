@@ -124,8 +124,10 @@ else
 endif
 export CROSS_COMPILING
 
+include wolfosp-version.mk
+
 ifndef VERSION
-VERSION=1.51d-MP
+VERSION=$(WOLFOSP_VERSION)
 endif
 
 ifndef CLIENTBIN
@@ -1318,10 +1320,9 @@ ifeq ($(USE_PBMD5),1)
   CLIENT_CFLAGS += -DUSE_PBMD5
 endif
 
-# https://reproducible-builds.org/specs/source-date-epoch/
-ifdef SOURCE_DATE_EPOCH
-  BASE_CFLAGS += -DPRODUCT_DATE=\\\"$(shell date --date="@$$SOURCE_DATE_EPOCH" "+%b %_d %Y" | sed -e 's/ /\\\ /'g)\\\"
-endif
+# wolfOSP: every binary carries its release's date (wolfosp-version.mk), not
+# the day it was compiled (__DATE__) or SOURCE_DATE_EPOCH.
+BASE_CFLAGS += -DPRODUCT_DATE=\\\"$(WOLFOSP_DATE)\\\"
 
 BASE_CFLAGS += -DPRODUCT_VERSION=\\\"$(VERSION)\\\"
 BASE_CFLAGS += -Wformat=2 -Wformat-security -Wno-format-nonliteral
@@ -2897,6 +2898,12 @@ ifeq ($(USE_GIT),1)
   $(B)/client/common.o : ../.git
   $(B)/ded/common.o : ../.git
 endif
+
+# ... and wolfOSP's version and date (the files that use Q3_VERSION or
+# PRODUCT_DATE)
+$(B)/client/cl_console.o $(B)/client/cl_curl.o $(B)/client/cl_main.o \
+  $(B)/client/common.o $(B)/client/sys_main.o \
+  $(B)/ded/common.o $(B)/ded/sys_main.o : wolfosp-version.mk
 
 
 #############################################################################
