@@ -539,6 +539,7 @@ void SV_OspStatsGameOpen( const char *qpath, fileHandle_t f, fsMode_t mode );
 void SV_OspStatsGameWrite( const void *data, int len, fileHandle_t f );
 void SV_OspStatsGameClose( fileHandle_t f );
 void SV_OspStatsGameStarted( void );
+void SV_OspStatsFrame( void );
 
 //
 // sv_init.c

@@ -32,6 +32,9 @@ float, so they come out the same whatever the FPU or the compiler flags.
 #include <io.h>
 #else
 #include <unistd.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #endif
 
 #define OS_JSON_VERSION		"0.1.3"		// rtcwPro's stats file format: "stats" is a list of players
@@ -106,6 +109,7 @@ cvar_t *sv_ospStatsCountry;
 cvar_t *sv_ospStatsGametypes;
 cvar_t *sv_ospStatsMinPlayers;
 cvar_t *sv_ospStatsMinRoundSecs;
+cvar_t *sv_ospStatsKeepSentDays;
 
 /*
 =============================================================================
@@ -3036,6 +3040,709 @@ static void OS_HandleCompleted( osTracker_t *tr ) {
 /*
 =============================================================================
 
+READING JSON
+
+links.json, read as Python's json module reads it: what it refuses is
+refused here too.
+
+=============================================================================
+*/
+
+#define OJ_MAX_DEPTH	100
+#define OS_MAX_JSON		( 64 * 1024 * 1024 )	// a larger links.json, state.json or stats file is not read
+
+typedef enum { OJ_NULL, OJ_BOOL, OJ_NUM, OJ_STR, OJ_ARR, OJ_OBJ } ojType_t;
+
+typedef struct ojValue_s {
+	ojType_t type;
+	qboolean b;					// an OJ_BOOL's value
+	qboolean isInt;				// an OJ_NUM written as a whole number (a Python int)
+	int64_t i;					// ... its value, up to 64 bits
+	double d;					// an OJ_NUM's value (NaN and Infinity too, as Python reads them)
+	char *s;					// an OJ_STR's value (UTF-8; a \u0000 ends it here)
+	char **keys;				// an OJ_OBJ's names, as written (a name may come twice)
+	struct ojValue_s *items;	// an OJ_ARR's items, an OJ_OBJ's values
+	int num, cap;
+} ojValue_t;
+
+typedef struct {
+	const char *p, *end;
+} ojIn_t;
+
+static void OJ_Free( ojValue_t *v ) {
+	int i;
+
+	for ( i = 0; i < v->num; i++ ) {
+		OJ_Free( &v->items[i] );
+		if ( v->keys ) {
+			free( v->keys[i] );
+		}
+	}
+	free( v->items );
+	free( v->keys );
+	free( v->s );
+	Com_Memset( v, 0, sizeof( *v ) );
+}
+
+static void OJ_Add( ojValue_t *v, char *key, const ojValue_t *item ) {
+	if ( v->num >= v->cap ) {
+		v->cap = v->cap ? v->cap * 2 : 8;
+		v->items = OS_Realloc( v->items, v->cap * sizeof( *v->items ) );
+		if ( v->type == OJ_OBJ ) {
+			v->keys = OS_Realloc( v->keys, v->cap * sizeof( *v->keys ) );
+		}
+	}
+	if ( v->type == OJ_OBJ ) {
+		v->keys[v->num] = key;
+	}
+	v->items[v->num++] = *item;
+}
+
+static void OJ_Space( ojIn_t *in ) {
+	while ( in->p < in->end && ( *in->p == ' ' || *in->p == '\t' || *in->p == '\n' || *in->p == '\r' ) ) {
+		in->p++;
+	}
+}
+
+static qboolean OJ_Word( ojIn_t *in, const char *word ) {
+	int n = strlen( word );
+
+	if ( in->end - in->p < n || memcmp( in->p, word, n ) ) {
+		return qfalse;
+	}
+	in->p += n;
+	return qtrue;
+}
+
+static int OJ_Hex4( const char *p ) {
+	int i, v = 0;
+
+	for ( i = 0; i < 4; i++ ) {
+		v <<= 4;
+		if ( p[i] >= '0' && p[i] <= '9' ) {
+			v |= p[i] - '0';
+		} else if ( p[i] >= 'a' && p[i] <= 'f' ) {
+			v |= p[i] - 'a' + 10;
+		} else if ( p[i] >= 'A' && p[i] <= 'F' ) {
+			v |= p[i] - 'A' + 10;
+		} else {
+			return -1;
+		}
+	}
+	return v;
+}
+
+static void OJ_Utf8( osBuf_t *b, unsigned u ) {
+	char e[4];
+	int n;
+
+	if ( u < 0x80 ) {
+		e[0] = u;
+		n = 1;
+	} else if ( u < 0x800 ) {
+		e[0] = 0xc0 | ( u >> 6 );
+		e[1] = 0x80 | ( u & 0x3f );
+		n = 2;
+	} else if ( u < 0x10000 ) {
+		e[0] = 0xe0 | ( u >> 12 );
+		e[1] = 0x80 | ( ( u >> 6 ) & 0x3f );
+		e[2] = 0x80 | ( u & 0x3f );
+		n = 3;
+	} else {
+		e[0] = 0xf0 | ( u >> 18 );
+		e[1] = 0x80 | ( ( u >> 12 ) & 0x3f );
+		e[2] = 0x80 | ( ( u >> 6 ) & 0x3f );
+		e[3] = 0x80 | ( u & 0x3f );
+		n = 4;
+	}
+	OB_Add( b, e, n );
+}
+
+// a string, in->p at its opening quote
+static qboolean OJ_String( ojIn_t *in, char **out ) {
+	osBuf_t b;
+
+	Com_Memset( &b, 0, sizeof( b ) );
+	OB_Add( &b, "", 0 );
+	for ( in->p++; in->p < in->end; ) {
+		char c = *in->p++;
+		int u, lo;
+
+		if ( c == '"' ) {
+			*out = b.s;
+			return qtrue;
+		}
+		if ( (unsigned char)c < 0x20 ) {
+			break;		// no control characters in a string (json's strict mode)
+		}
+		if ( c != '\\' ) {
+			OB_Add( &b, &c, 1 );
+			continue;
+		}
+		if ( in->p >= in->end ) {
+			break;
+		}
+		c = *in->p++;
+		switch ( c ) {
+		case '"':
+		case '\\':
+		case '/':
+			OB_Add( &b, &c, 1 );
+			continue;
+		case 'b':
+			OB_Add( &b, "\b", 1 );
+			continue;
+		case 'f':
+			OB_Add( &b, "\f", 1 );
+			continue;
+		case 'n':
+			OB_Add( &b, "\n", 1 );
+			continue;
+		case 'r':
+			OB_Add( &b, "\r", 1 );
+			continue;
+		case 't':
+			OB_Add( &b, "\t", 1 );
+			continue;
+		case 'u':
+			if ( in->end - in->p < 4 || ( u = OJ_Hex4( in->p ) ) < 0 ) {
+				break;
+			}
+			in->p += 4;
+			// a surrogate pair is one character
+			if ( u >= 0xd800 && u < 0xdc00 && in->end - in->p >= 6 && in->p[0] == '\\' && in->p[1] == 'u'
+				&& ( lo = OJ_Hex4( in->p + 2 ) ) >= 0xdc00 && lo < 0xe000 ) {
+				u = 0x10000 + ( ( u - 0xd800 ) << 10 ) + ( lo - 0xdc00 );
+				in->p += 6;
+			}
+			OJ_Utf8( &b, u );
+			continue;
+		}
+		break;		// an escape json doesn't know
+	}
+	OB_Free( &b );
+	return qfalse;
+}
+
+// a number: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?, an int without
+// the last two parts
+static qboolean OJ_Number( ojIn_t *in, ojValue_t *v ) {
+	const char *p = in->p;
+	qboolean whole = qtrue;
+	char *text;
+
+	if ( p < in->end && *p == '-' ) {
+		p++;
+	}
+	if ( p < in->end && *p == '0' ) {
+		p++;
+	} else if ( p < in->end && *p >= '1' && *p <= '9' ) {
+		while ( p < in->end && OS_IsDigit( *p ) ) {
+			p++;
+		}
+	} else {
+		return qfalse;
+	}
+	if ( in->end - p >= 2 && *p == '.' && OS_IsDigit( p[1] ) ) {
+		for ( p += 2; p < in->end && OS_IsDigit( *p ); p++ ) {
+		}
+		whole = qfalse;
+	}
+	if ( p < in->end && ( *p == 'e' || *p == 'E' ) ) {
+		const char *q = p + 1;
+
+		if ( q < in->end && ( *q == '+' || *q == '-' ) ) {
+			q++;
+		}
+		if ( q < in->end && OS_IsDigit( *q ) ) {
+			for ( p = q; p < in->end && OS_IsDigit( *p ); p++ ) {
+			}
+			whole = qfalse;
+		}
+	}
+	text = OS_StrNDup( in->p, p - in->p );
+	v->type = OJ_NUM;
+	v->isInt = whole;
+	v->d = OS_StrToD( text, NULL );
+	if ( whole ) {
+		OS_ToIntN( text, text + strlen( text ), &v->i );
+	}
+	free( text );
+	in->p = p;
+	return qtrue;
+}
+
+static qboolean OJ_Value( ojIn_t *in, ojValue_t *v, int depth );
+
+// an object or an array, in->p at its opening bracket
+static qboolean OJ_Container( ojIn_t *in, ojValue_t *v, int depth ) {
+	char close = *in->p == '{' ? '}' : ']';
+
+	v->type = close == '}' ? OJ_OBJ : OJ_ARR;
+	in->p++;
+	OJ_Space( in );
+	if ( in->p < in->end && *in->p == close ) {
+		in->p++;
+		return qtrue;
+	}
+	for ( ;; ) {
+		ojValue_t item;
+		char *key = NULL;
+
+		Com_Memset( &item, 0, sizeof( item ) );
+		if ( v->type == OJ_OBJ ) {
+			OJ_Space( in );
+			if ( in->p >= in->end || *in->p != '"' || !OJ_String( in, &key ) ) {
+				return qfalse;
+			}
+			OJ_Space( in );
+			if ( in->p >= in->end || *in->p != ':' ) {
+				free( key );
+				return qfalse;
+			}
+			in->p++;
+		}
+		if ( !OJ_Value( in, &item, depth + 1 ) ) {
+			free( key );
+			OJ_Free( &item );
+			return qfalse;
+		}
+		OJ_Add( v, key, &item );
+		OJ_Space( in );
+		if ( in->p < in->end && *in->p == ',' ) {
+			in->p++;
+			continue;
+		}
+		if ( in->p < in->end && *in->p == close ) {
+			in->p++;
+			return qtrue;
+		}
+		return qfalse;
+	}
+}
+
+static qboolean OJ_Value( ojIn_t *in, ojValue_t *v, int depth ) {
+	if ( depth > OJ_MAX_DEPTH ) {
+		return qfalse;
+	}
+	OJ_Space( in );
+	if ( in->p >= in->end ) {
+		return qfalse;
+	}
+	if ( *in->p == '{' || *in->p == '[' ) {
+		return OJ_Container( in, v, depth );
+	}
+	if ( *in->p == '"' ) {
+		v->type = OJ_STR;
+		return OJ_String( in, &v->s );
+	}
+	if ( OJ_Word( in, "null" ) ) {
+		v->type = OJ_NULL;
+	} else if ( OJ_Word( in, "true" ) ) {
+		v->type = OJ_BOOL;
+		v->b = qtrue;
+	} else if ( OJ_Word( in, "false" ) ) {
+		v->type = OJ_BOOL;
+	} else if ( OJ_Word( in, "NaN" ) ) {
+		v->type = OJ_NUM;
+		v->d = NAN;
+	} else if ( OJ_Word( in, "Infinity" ) ) {
+		v->type = OJ_NUM;
+		v->d = INFINITY;
+	} else if ( OJ_Word( in, "-Infinity" ) ) {
+		v->type = OJ_NUM;
+		v->d = -INFINITY;
+	} else {
+		return OJ_Number( in, v );
+	}
+	return qtrue;
+}
+
+// text's JSON (len bytes), as json.loads reads it; qfalse when it isn't JSON
+static qboolean OJ_Parse( const char *text, int len, ojValue_t *out ) {
+	ojIn_t in;
+
+	Com_Memset( out, 0, sizeof( *out ) );
+	in.p = text;
+	in.end = text + len;
+	if ( !OJ_Value( &in, out, 0 ) ) {
+		OJ_Free( out );
+		return qfalse;
+	}
+	OJ_Space( &in );
+	if ( in.p != in.end ) {
+		OJ_Free( out );
+		return qfalse;
+	}
+	return qtrue;
+}
+
+/*
+=============================================================================
+
+THE DATA FOLDER
+
+outbox/ (stats files waiting to be sent; one that can't be is set aside
+there as .rejected, .bad or .unknown), sent/ (sent files, kept for
+sv_ospStatsKeepSentDays days), links.json, state.json and ospstats.lock:
+ospstats.py's data_dir, files and formats, so a server can take over an
+ospstats.py's data folder, outbox and all.
+
+One server sends from a data folder: the one that holds its ospstats.lock;
+it also keeps links.json and sent/. Another server using the
+same folder (two servers run by one user share the default one) saves its
+rounds in the outbox and leaves them to that one, and takes the lock over
+at a map start once it is free. ospstats.py takes the same lock, so an
+ospstats.py still running on the folder keeps it, and sends the rounds.
+
+=============================================================================
+*/
+
+#ifndef S_ISDIR
+#define S_ISDIR( m ) ( ( ( m ) & S_IFMT ) == S_IFDIR )
+#endif
+
+#ifdef _WIN32
+static HANDLE os_lock = INVALID_HANDLE_VALUE;
+#else
+static int os_lock = -1;
+#endif
+static qboolean os_owner;		// this server holds the data folder's lock
+
+// a whole file, NUL-terminated (*len without the NUL), or NULL
+static char *OS_ReadFile( const char *path, int *len ) {
+	FILE *f = Sys_FOpen( path, "rb" );
+	long size;
+	char *buf;
+
+	if ( !f ) {
+		return NULL;
+	}
+	if ( fseek( f, 0, SEEK_END ) || ( size = ftell( f ) ) < 0 || size > OS_MAX_JSON || fseek( f, 0, SEEK_SET ) ) {
+		fclose( f );
+		return NULL;
+	}
+	buf = OS_Alloc( size + 1 );
+	if ( fread( buf, 1, size, f ) != (size_t)size ) {
+		free( buf );
+		fclose( f );
+		return NULL;
+	}
+	fclose( f );
+	buf[size] = 0;
+	*len = size;
+	return buf;
+}
+
+// puts from in to's place (replacing a file there)
+static qboolean OS_Rename( const char *from, const char *to ) {
+#ifdef _WIN32
+	return MoveFileExA( from, to, MOVEFILE_REPLACE_EXISTING ) != 0;
+#else
+	return rename( from, to ) == 0;
+#endif
+}
+
+static int OS_CompareNames( const void *a, const void *b ) {
+	return strcmp( *(char * const *)a, *(char * const *)b );
+}
+
+// the names in a folder, sorted (os.listdir, sorted)
+static char **OS_ListDir( const char *dir, int *num ) {
+	char **names = NULL;
+	int cap = 0;
+#ifdef _WIN32
+	WIN32_FIND_DATAA fd;
+	HANDLE h;
+
+	*num = 0;
+	h = FindFirstFileA( OS_Path( dir, "*", NULL ), &fd );
+	if ( h != INVALID_HANDLE_VALUE ) {
+		do {
+			if ( strcmp( fd.cFileName, "." ) && strcmp( fd.cFileName, ".." ) ) {
+				OS_GROW( names, *num, cap );
+				names[( *num )++] = OS_StrDup( fd.cFileName );
+			}
+		} while ( FindNextFileA( h, &fd ) );
+		FindClose( h );
+	}
+#else
+	DIR *d = opendir( dir );
+	struct dirent *e;
+
+	*num = 0;
+	if ( d ) {
+		while ( ( e = readdir( d ) ) != NULL ) {
+			if ( strcmp( e->d_name, "." ) && strcmp( e->d_name, ".." ) ) {
+				OS_GROW( names, *num, cap );
+				names[( *num )++] = OS_StrDup( e->d_name );
+			}
+		}
+		closedir( d );
+	}
+#endif
+	if ( *num ) {
+		qsort( names, *num, sizeof( *names ), OS_CompareNames );
+	}
+	return names;
+}
+
+static void OS_FreeNames( char **names, int num ) {
+	int i;
+
+	for ( i = 0; i < num; i++ ) {
+		free( names[i] );
+	}
+	free( names );
+}
+
+/*
+==================
+OS_TakeLock
+
+Takes dir's ospstats.lock, as ospstats.py's DirLock does (so the two keep
+each other out): 1 when this server holds it, 0 when another does, -1 when
+it can't be opened (why in err).
+==================
+*/
+static int OS_TakeLock( const char *dir, char *err, int errSize ) {
+	const char *path = OS_Path( dir, "ospstats.lock", NULL );
+#ifdef _WIN32
+	OVERLAPPED ov;
+	HANDLE h;
+
+	if ( os_lock != INVALID_HANDLE_VALUE ) {
+		return 1;
+	}
+	h = CreateFileA( path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
+		FILE_ATTRIBUTE_NORMAL, NULL );
+	if ( h == INVALID_HANDLE_VALUE ) {
+		Com_sprintf( err, errSize, "Windows error %lu", GetLastError() );
+		return -1;
+	}
+	Com_Memset( &ov, 0, sizeof( ov ) );
+	if ( !LockFileEx( h, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ov ) ) {
+		CloseHandle( h );
+		return 0;
+	}
+	os_lock = h;
+#else
+	int fd;
+
+	if ( os_lock >= 0 ) {
+		return 1;
+	}
+	fd = open( path, O_RDWR | O_CREAT | O_APPEND, 0666 );
+	if ( fd < 0 ) {
+		Q_strncpyz( err, strerror( errno ), errSize );
+		return -1;
+	}
+	if ( flock( fd, LOCK_EX | LOCK_NB ) ) {
+		close( fd );
+		return 0;
+	}
+	fcntl( fd, F_SETFD, FD_CLOEXEC );
+	os_lock = fd;
+#endif
+	return 1;
+}
+
+static void OS_DropLock( void ) {
+#ifdef _WIN32
+	if ( os_lock != INVALID_HANDLE_VALUE ) {
+		CloseHandle( os_lock );
+		os_lock = INVALID_HANDLE_VALUE;
+	}
+#else
+	if ( os_lock >= 0 ) {
+		close( os_lock );
+		os_lock = -1;
+	}
+#endif
+	os_owner = qfalse;
+}
+
+// a file that can't be read as it should is moved aside (path.damaged), so
+// nothing in it is lost and a new one can be written
+static void OS_SetAsideDamaged( const char *path, const char *why ) {
+	char aside[MAX_OSPATH];
+
+	Com_sprintf( aside, sizeof( aside ), "%s.damaged", path );
+	if ( OS_Rename( path, aside ) ) {
+		Com_Printf( S_COLOR_YELLOW "ospstats: %s is damaged; moved aside as %s (%s)\n", path, aside, why );
+	} else {
+		Com_Printf( S_COLOR_YELLOW "ospstats: %s is damaged, and cannot be moved aside (%s)\n", path, why );
+	}
+}
+
+static qboolean OS_LowerId( const char *s ) {
+	int i;
+
+	for ( i = 0; i < 32; i++ ) {
+		if ( !OS_IsDigit( s[i] ) && !( s[i] >= 'a' && s[i] <= 'f' ) ) {
+			return qfalse;
+		}
+	}
+	return s[32] == 0;
+}
+
+// a member of links.json, where it was written
+typedef struct {
+	const char *osp;
+	const ojValue_t *guid;
+	int pos;
+} osLinkAt_t;
+
+static int OS_CompareLinkIds( const void *a, const void *b ) {
+	const osLinkAt_t *x = a, *y = b;
+	int c = strcmp( x->osp, y->osp );
+
+	return c ? c : x->pos - y->pos;
+}
+
+static int OS_CompareLinkPos( const void *a, const void *b ) {
+	return ( (const osLinkAt_t *)a )->pos - ( (const osLinkAt_t *)b )->pos;
+}
+
+/*
+==================
+OS_LoadLinks
+
+dir's links.json (OSP id -> cl_guid, oldest first), checked as ospstats'
+read_links checks it, with the links tr learnt before on top. A damaged
+file is moved aside when own (this server keeps the file; ospstats.py
+refuses to start instead): the links are learnt again.
+==================
+*/
+static void OS_LoadLinks( osTracker_t *tr, const char *dir, qboolean own ) {
+	char path[MAX_OSPATH];
+	osLink_t *mine = tr->links;
+	int numMine = tr->numLinks;
+	ojValue_t v;
+	char *text;
+	int len, i, n;
+	qboolean ok;
+
+	Q_strncpyz( path, OS_Path( dir, "links.json", NULL ), sizeof( path ) );
+	tr->links = NULL;
+	tr->numLinks = tr->capLinks = 0;
+	text = OS_ReadFile( path, &len );
+	if ( text ) {
+		// (null is no links, as in read_links, which can't tell it from no file)
+		ok = OJ_Parse( text, len, &v ) && ( v.type == OJ_OBJ || v.type == OJ_NULL );
+		if ( ok && v.num ) {
+			// as a Python dict: a name written twice has its first place and its
+			// last value, and only that value counts
+			osLinkAt_t *at = OS_Alloc( v.num * sizeof( *at ) );
+
+			for ( i = 0; i < v.num; i++ ) {
+				at[i].osp = v.keys[i];
+				at[i].guid = &v.items[i];
+				at[i].pos = i;
+			}
+			qsort( at, v.num, sizeof( *at ), OS_CompareLinkIds );
+			for ( i = n = 0; i < v.num; i++ ) {
+				if ( n && !strcmp( at[n - 1].osp, at[i].osp ) ) {
+					at[n - 1].guid = at[i].guid;
+				} else {
+					at[n++] = at[i];
+				}
+			}
+			for ( i = 0; ok && i < n; i++ ) {
+				const ojValue_t *g = at[i].guid;
+
+				ok = g->type == OJ_STR && OS_LowerId( at[i].osp ) && OS_LowerId( g->s )
+					&& !strncmp( at[i].osp, OS_ID_MARK, 8 ) && strncmp( g->s, OS_ID_MARK, 8 );
+			}
+			if ( ok ) {
+				qsort( at, n, sizeof( *at ), OS_CompareLinkPos );
+				tr->links = OS_Alloc( n * sizeof( osLink_t ) );
+				for ( i = 0; i < n; i++ ) {
+					Q_strncpyz( tr->links[i].osp, at[i].osp, sizeof( tr->links[i].osp ) );
+					Q_strncpyz( tr->links[i].guid, at[i].guid->s, sizeof( tr->links[i].guid ) );
+				}
+				tr->numLinks = tr->capLinks = n;
+			}
+			free( at );
+		}
+		OJ_Free( &v );
+		free( text );
+		if ( !ok ) {
+			if ( own ) {
+				OS_SetAsideDamaged( path, "the OSP ids linked to a cl_guid are learnt again" );
+			} else {
+				Com_Printf( S_COLOR_YELLOW "ospstats: %s is damaged; not used\n", path );
+			}
+		}
+	} else if ( OS_FileExists( path ) ) {
+		Com_Printf( S_COLOR_YELLOW "ospstats: cannot read %s (%s); the OSP ids linked to a cl_guid are learnt again\n",
+			path, strerror( errno ) );
+	}
+	tr->linksChanged = qfalse;
+	if ( numMine ) {
+		OS_LearnLinks( tr, mine, numMine );
+	}
+	free( mine );
+}
+
+// links.json, when the links changed (oldest first: the oldest go when there are too many)
+static void OS_SaveLinks( osTracker_t *tr ) {
+	const char *path = OS_Path( tr->dir, "links.json", NULL );
+	osBuf_t b;
+	int i;
+
+	Com_Memset( &b, 0, sizeof( b ) );
+	OB_Str( &b, "{" );
+	for ( i = 0; i < tr->numLinks; i++ ) {
+		OB_Str( &b, i ? ", \"" : "\"" );
+		OB_Str( &b, tr->links[i].osp );
+		OB_Str( &b, "\": \"" );
+		OB_Str( &b, tr->links[i].guid );
+		OB_Str( &b, "\"" );
+	}
+	OB_Str( &b, "}" );
+	if ( OS_WriteAtomic( path, b.s, b.len ) ) {
+		tr->linksChanged = qfalse;
+	} else {
+		Com_Printf( S_COLOR_YELLOW "ospstats: cannot write %s (%s)\n", path, strerror( errno ) );
+	}
+	OB_Free( &b );
+}
+
+/*
+==================
+OS_CleanSent
+
+Removes what was moved to sent/ more than sv_ospStatsKeepSentDays days ago
+(0 keeps it all), as ospstats' clean_sent.
+==================
+*/
+static void OS_CleanSent( const char *dir, int days ) {
+	char sent[MAX_OSPATH];
+	char **names;
+	int num, i;
+	time_t limit;
+
+	if ( !days ) {
+		return;
+	}
+	Q_strncpyz( sent, OS_Path( dir, "sent", NULL ), sizeof( sent ) );
+	limit = time( NULL ) - (time_t)days * 86400;
+	names = OS_ListDir( sent, &num );
+	for ( i = 0; i < num; i++ ) {
+		const char *path = OS_Path( sent, names[i], NULL );
+		struct stat st;
+
+		if ( stat( path, &st ) == 0 && !S_ISDIR( st.st_mode ) && st.st_mtime < limit ) {
+			remove( path );
+		}
+	}
+	OS_FreeNames( names, num );
+}
+
+/*
+=============================================================================
+
 SETTINGS AND THE LIVE SERVER
 
 =============================================================================
@@ -3223,6 +3930,89 @@ static const char *OS_DataDir( void ) {
 	return os_dir;
 }
 
+static qboolean os_toldShared;	// said that another server holds the data folder's lock
+static time_t os_nextClean;		// when sent/ is cleaned next
+
+/*
+==================
+OS_Own
+
+Whether this server holds the data folder's lock, taking it when it is
+free: the server that holds it sends, and keeps links.json and sent/.
+==================
+*/
+static qboolean OS_Own( void ) {
+	char err[256];
+	int got;
+
+	if ( os_owner ) {
+		return qtrue;
+	}
+	got = OS_TakeLock( os_live.dir, err, sizeof( err ) );
+	if ( got <= 0 ) {
+		if ( !os_toldShared ) {
+			if ( got < 0 ) {
+				Com_Printf( S_COLOR_YELLOW "ospstats: cannot open %s (%s): this server saves its rounds in %s, "
+					"and does not send them\n", OS_Path( os_live.dir, "ospstats.lock", NULL ), err,
+					OS_Path( os_live.dir, "outbox", NULL ) );
+			} else {
+				Com_Printf( "ospstats: another server (or an ospstats.py) sends from the data folder %s: this server "
+					"saves its rounds in its outbox, for that one to send\n", os_live.dir );
+			}
+			os_toldShared = qtrue;
+		}
+		return qfalse;
+	}
+	if ( os_toldShared ) {
+		Com_Printf( "ospstats: the data folder %s is free now: this server sends from it\n", os_live.dir );
+		os_toldShared = qfalse;
+	}
+	os_owner = qtrue;
+	// what the last owner learnt, and what this server learnt meanwhile
+	OS_LoadLinks( &os_live, os_live.dir, qtrue );
+	if ( os_live.linksChanged ) {
+		OS_SaveLinks( &os_live );
+	}
+	os_nextClean = 0;
+	return qtrue;
+}
+
+/*
+==================
+SV_OspStatsFrame
+
+Every server frame: the upkeep of the data folder, by the server that
+holds its lock.
+==================
+*/
+void SV_OspStatsFrame( void ) {
+	time_t now;
+
+	if ( !os_owner ) {
+		return;
+	}
+	now = time( NULL );
+	// once an hour (and when the clock was set back)
+	if ( now >= os_nextClean || os_nextClean - now > 3600 ) {
+		int days;
+
+		os_nextClean = now + 3600;
+		if ( OS_Number( sv_ospStatsKeepSentDays, 0, 3650, &days ) ) {
+			OS_CleanSent( os_live.dir, days );
+		}
+	}
+}
+
+// stats stop (off, or a setting is wrong): what the server knows of the
+// players and rounds goes, and so does the data folder's lock
+static void OS_StopLive( void ) {
+	if ( os_liveOn ) {
+		OS_FreeTracker( &os_live );
+		os_liveOn = qfalse;
+	}
+	OS_DropLock();
+}
+
 /*
 ==================
 SV_OspStatsGameOpen
@@ -3244,23 +4034,23 @@ void SV_OspStatsGameOpen( const char *qpath, fileHandle_t f, fsMode_t mode ) {
 	os_lineLen = 0;
 	os_lineTooLong = qfalse;
 	if ( !sv_ospStats->integer ) {
-		if ( os_liveOn ) {
-			OS_FreeTracker( &os_live );
-			os_liveOn = qfalse;
-		}
+		OS_StopLive();
 		return;
 	}
 	if ( !OS_ReadSettings( &s ) ) {
 		Com_Printf( S_COLOR_YELLOW "ospstats: rounds on this map are not saved; fix the setting\n" );
-		if ( os_liveOn ) {
-			OS_FreeTracker( &os_live );
-			os_liveOn = qfalse;
-		}
+		OS_StopLive();
 		return;
 	}
 	if ( !os_liveOn ) {
 		OS_InitTracker( &os_live, "ospstats", OS_DataDir(), &s );
 		os_liveOn = qtrue;
+		os_toldShared = qfalse;
+		if ( !OS_Own() ) {
+			OS_LoadLinks( &os_live, os_live.dir, qfalse );
+		}
+	} else {
+		OS_Own();		// another server may have left the folder
 	}
 	os_live.s = s;
 	os_logHandle = f;
@@ -3288,6 +4078,9 @@ void SV_OspStatsGameWrite( const void *data, int len, fileHandle_t f ) {
 				}
 				os_line[os_lineLen] = 0;
 				OS_Feed( &os_live, os_line );
+				if ( os_owner && os_live.linksChanged ) {
+					OS_SaveLinks( &os_live );
+				}
 			}
 			os_lineLen = 0;
 			os_lineTooLong = qfalse;
@@ -3335,8 +4128,8 @@ SV_OspStatsReplay_f
 ospstats_replay <log>: reads a finished g_log file (a path in the game's
 folders, as g_log) as the server would have read it, and saves its rounds
 in the data folder's replay/outbox, which is never sent. Starts with what
-the server knows of the players' ids (links), and changes nothing of the
-server's own.
+the server knows of the players' ids (its links, or links.json when stats
+are off), and changes nothing of the server's own.
 ==================
 */
 static void SV_OspStatsReplay_f( void ) {
@@ -3360,10 +4153,14 @@ static void SV_OspStatsReplay_f( void ) {
 		return;
 	}
 	OS_InitTracker( &tr, "ospstats replay", OS_Path( OS_DataDir(), "replay", NULL ), &s );
-	if ( os_liveOn && os_live.numLinks ) {
-		tr.links = OS_Alloc( os_live.numLinks * sizeof( osLink_t ) );
-		Com_Memcpy( tr.links, os_live.links, os_live.numLinks * sizeof( osLink_t ) );
-		tr.numLinks = tr.capLinks = os_live.numLinks;
+	if ( os_liveOn ) {
+		if ( os_live.numLinks ) {
+			tr.links = OS_Alloc( os_live.numLinks * sizeof( osLink_t ) );
+			Com_Memcpy( tr.links, os_live.links, os_live.numLinks * sizeof( osLink_t ) );
+			tr.numLinks = tr.capLinks = os_live.numLinks;
+		}
+	} else {
+		OS_LoadLinks( &tr, OS_DataDir(), qfalse );
 	}
 	OS_Say( &tr, "reading %s (%d bytes); rounds go to %s", Cmd_Argv( 1 ), len, OS_Path( tr.dir, "outbox", NULL ) );
 	buf = OS_Alloc( 65536 );
@@ -3410,6 +4207,7 @@ void SV_InitOspStats( void ) {
 	sv_ospStatsGametypes = Cvar_Get( "sv_ospStatsGametypes", "5,6,7", 0 );
 	sv_ospStatsMinPlayers = Cvar_Get( "sv_ospStatsMinPlayers", "6", 0 );
 	sv_ospStatsMinRoundSecs = Cvar_Get( "sv_ospStatsMinRoundSecs", "60", 0 );
+	sv_ospStatsKeepSentDays = Cvar_Get( "sv_ospStatsKeepSentDays", "30", 0 );
 
 	Cmd_AddCommand( "ospstats_replay", SV_OspStatsReplay_f );
 }
