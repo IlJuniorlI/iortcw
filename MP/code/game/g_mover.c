@@ -1800,7 +1800,9 @@ void Blocked_Door( gentity_t *ent, gentity_t *other ) {
 			return;
 		}
 
-		if ( ent->damage ) {
+		// a crusher doesn't reverse, so it stays blocked and hurts every
+		// frame: once per 50 ms frame of the 20 Hz clock, as at 20 Hz
+		if ( ent->damage && ( !( ent->spawnflags & 4 ) || G_OncePerReferenceFrame( &ent->blockedFrame ) ) ) {
 			G_Damage( other, ent, ent, NULL, NULL, ent->damage, 0, MOD_CRUSH );
 		}
 	}

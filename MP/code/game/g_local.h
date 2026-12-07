@@ -412,6 +412,8 @@ struct gentity_s {
 	int propPushTime;                       // chairs: level.time of the last touch that pushed it
 											// (0 once a think has used it)
 	vec3_t propPushDelta;                   // chairs: the velocity that touch gave it
+	int blockedFrame;                       // crushers: the 20 Hz frame they last hurt a
+											// blocker in (G_OncePerReferenceFrame)
 };
 
 // Ridah
@@ -869,6 +871,7 @@ int G_ThinkRunTime( int delayMs );
 void G_SetPeriodicThink( gentity_t *ent, int interval );
 int G_NextIntervalTime( int last, int interval );
 int G_ReferenceFrameTime( void );
+qboolean G_OncePerReferenceFrame( int *lastFrame );
 void AddRemap( const char *oldShader, const char *newShader, float timeOffset );
 const char *BuildShaderStateConfig( void );
 void G_SetAngle( gentity_t *ent, vec3_t angle );

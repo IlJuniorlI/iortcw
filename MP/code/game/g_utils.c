@@ -808,6 +808,33 @@ int G_ReferenceFrameTime( void ) {
 
 /*
 ================
+G_OncePerReferenceFrame
+
+For effects that come every server frame while something lasts (damage
+or a push while a mover stays blocked), tuned when that meant once per
+50 ms: true for the first call in each 50 ms frame of the 20 Hz clock,
+counted from level start, false for the rest of it. *lastFrame keeps the
+frame it was last true in (0 for none yet). At sv_fps 20 and below it is
+always true, so those effects still come with every call.
+================
+*/
+qboolean G_OncePerReferenceFrame( int *lastFrame ) {
+	int frame;
+
+	if ( level.tickMsec >= REFERENCE_FRAMEMSEC ) {
+		return qtrue;
+	}
+
+	frame = ( level.time - level.startTime ) / REFERENCE_FRAMEMSEC + 1;
+	if ( *lastFrame == frame ) {
+		return qfalse;
+	}
+	*lastFrame = frame;
+	return qtrue;
+}
+
+/*
+================
 G_SetOrigin
 
 Sets the pos trajectory for a fixed position
