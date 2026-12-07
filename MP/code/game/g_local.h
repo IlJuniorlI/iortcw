@@ -1431,4 +1431,5 @@ typedef enum
 // g_antilag.c
 void G_StoreClientPosition( gentity_t* ent );
 void G_HistoricalTrace( gentity_t* ent, trace_t *results, const vec3_t start, const vec3_t mins, const vec3_t maxs, const vec3_t end, int passEntityNum, int contentmask );
+qboolean G_HistoricalHitOrigin( gentity_t *ent, vec3_t origin );
 void G_ResetMarkers( gentity_t* ent );

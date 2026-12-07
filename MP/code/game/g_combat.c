@@ -611,7 +611,7 @@ qboolean IsHeadShotWeapon( int mod, qboolean aicharacter ) {
 qboolean IsHeadShot( gentity_t *targ, qboolean isAICharacter, vec3_t dir, vec3_t point, int mod ) {
 	gentity_t   *head;
 	trace_t tr;
-	vec3_t start, end;
+	vec3_t start, end, origin;
 	gentity_t   *traceEnt;
 	orientation_t or;           // DHM - Nerve
 
@@ -631,13 +631,19 @@ qboolean IsHeadShot( gentity_t *targ, qboolean isAICharacter, vec3_t dir, vec3_t
 	if ( head_shot_weapon ) {
 		head = G_Spawn();
 
+		// with g_antilag, the head where the shot hit the player, which
+		// G_HistoricalTrace has put back where it is now since
+		if ( !G_HistoricalHitOrigin( targ, origin ) ) {
+			VectorCopy( targ->r.currentOrigin, origin );
+		}
+
 		if ( trap_GetTag( targ->s.number, "tag_head", &or ) ) {
 			G_SetOrigin( head, or.origin );
 		} else {
 			float height, dest;
 			vec3_t v, angles, forward, up, right;
 
-			G_SetOrigin( head, targ->r.currentOrigin );
+			G_SetOrigin( head, origin );
 
 			if ( targ->client->ps.pm_flags & PMF_DUCKED ) { // closer fake offset for 'head' box when crouching
 				height = targ->client->ps.crouchViewHeight - 12;
