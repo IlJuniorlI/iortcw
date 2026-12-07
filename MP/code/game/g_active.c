@@ -1613,6 +1613,9 @@ void ClientEndFrame( gentity_t *ent ) {
 		BG_PlayerStateToEntityState( &ent->client->ps, &ent->s, ( ( ent->r.svFlags & SVF_CASTAI ) == 0 ) );
 	}
 
+	// antilag, above sv_fps 20: where this frame's snapshot draws the player
+	G_StoreDrawnPosition( ent );
+
 	//SendPendingPredictableEvents( &ent->client->ps );
 
 	// DHM - Nerve :: If it's been a couple frames since being revived, and props_frame_state

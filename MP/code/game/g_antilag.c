@@ -44,6 +44,12 @@ If you have questions concerning this license or the applicable additional terms
 void G_StoreClientPosition( gentity_t* ent ) {
 	int top, currentTime;
 
+	// above sv_fps 20 markers are kept once per frame instead, where the
+	// frame's snapshot draws the player (G_StoreDrawnPosition)
+	if ( level.tickMsec < REFERENCE_FRAMEMSEC ) {
+		return;
+	}
+
 	if ( !IS_ACTIVE( ent ) ) {
 		return;
 	}
@@ -76,8 +82,48 @@ void G_StoreClientPosition( gentity_t* ent ) {
 	ent->client->clientMarkers[top].time =          currentTime;
 }
 
+/*
+==============
+G_StoreDrawnPosition
+
+Above sv_fps 20, called from ClientEndFrame once the entityState this
+frame's snapshot sends is built: keeps where cgame draws the player in
+that snapshot, stamped with the snapshot's time. cgame evaluates each
+snapshot's trajectory at the snapshot's time (with g_smoothClients a
+TR_LINEAR_STOP from ps.commandTime, so up to 50 ms of movement ahead of
+the origin sent and never behind it; without, the origin) and lerps
+between snapshots (CG_InterpolateEntityPosition). A rewind to the time a
+shooter saw lerps between these markers the same way, so it puts the
+player where a shooter getting every snapshot saw it (one getting fewer
+lerps across the ones it skips). It keeps the snapshot's trajectory
+too: a shooter past its newest snapshot's time draws that snapshot's
+trajectory on (G_AdjustSingleClientPosition).
+
+At sv_fps 20 and below G_StoreClientPosition keeps the markers, as before.
+==============
+*/
+void G_StoreDrawnPosition( gentity_t *ent ) {
+	int top;
+
+	if ( level.tickMsec >= REFERENCE_FRAMEMSEC || !IS_ACTIVE( ent ) ) {
+		return;
+	}
+
+	top = ent->client->topMarker;
+	if ( ent->client->clientMarkers[top].servertime < level.time ) {
+		top = ent->client->topMarker = top == level.numClientMarkers - 1 ? 0 : top + 1;
+	}
+
+	ent->client->drawnTrajectory = ent->s.pos;
+	BG_EvaluateTrajectory( &ent->s.pos, level.time, ent->client->clientMarkers[top].origin );
+	VectorCopy( ent->r.mins, ent->client->clientMarkers[top].mins );
+	VectorCopy( ent->r.maxs, ent->client->clientMarkers[top].maxs );
+	ent->client->clientMarkers[top].servertime = level.time;
+	ent->client->clientMarkers[top].time = level.time;
+}
+
 static void G_AdjustSingleClientPosition( gentity_t* ent, int time ) {
-	int i, j;
+	int i, j, shotTime = time;
 
 	if ( time > level.time ) {
 		time = level.time;
@@ -105,11 +151,31 @@ static void G_AdjustSingleClientPosition( gentity_t* ent, int time ) {
 	VectorCopy( ent->r.maxs,             ent->client->backupMarker.maxs );
 //	}
 
-	if ( i == j ) { // the newest marker is not after time: nothing to rewind
+	// the newest marker is not after time. At sv_fps 20 and below it holds
+	// the position now: nothing to rewind.
+	if ( i == j && level.tickMsec >= REFERENCE_FRAMEMSEC ) {
 		return;
 	}
 
-	if ( i != ent->client->topMarker ) {
+	if ( i == j ) {
+		// above, it is where the newest snapshot drew the player. A shooter
+		// whose time is past its own newest snapshot (a negative
+		// cl_timenudge) has no next one to lerp to, so cgame draws that
+		// snapshot's trajectory on to its time, which TR_LINEAR_STOP stops
+		// at the 50 ms cap (CG_CalcEntityLerpPositions). The game can't
+		// tell which snapshot the shooter has, so this draws the newest
+		// one's on: exact for a shooter holding it, but for a player on a
+		// mover, which cgame moves on with it (CG_AdjustPositionForMover)
+		// and this doesn't. One a snapshot or more behind, the usual case
+		// at high sv_fps, drew an older trajectory, off from this one by
+		// as much as the player's moved on since: a player its snapshot
+		// showed stopped at the cap can run on here, about 6 units for
+		// every 25 ms. The shot's time can be past level.time, but the cap
+		// still holds.
+		BG_EvaluateTrajectory( &ent->client->drawnTrajectory, shotTime, ent->r.currentOrigin );
+		VectorCopy( ent->client->clientMarkers[j].mins,         ent->r.mins );
+		VectorCopy( ent->client->clientMarkers[j].maxs,         ent->r.maxs );
+	} else if ( i != ent->client->topMarker ) {
 		float frac = ( (float)( ent->client->clientMarkers[j].time - time ) ) / ( ent->client->clientMarkers[j].time - ent->client->clientMarkers[i].time );
 
 		LerpPosition( ent->client->clientMarkers[j].origin,      ent->client->clientMarkers[i].origin,   frac,   ent->r.currentOrigin );
@@ -189,6 +255,12 @@ void G_ResetMarkers(gentity_t *ent)
 		ent->client->clientMarkers[i].servertime = time;
 		ent->client->clientMarkers[i].time = time;
 	}
+
+	// a shot past the newest marker finds the player standing there until
+	// the next ClientEndFrame stores a snapshot's (G_StoreDrawnPosition)
+	memset( &ent->client->drawnTrajectory, 0, sizeof( ent->client->drawnTrajectory ) );
+	ent->client->drawnTrajectory.trType = TR_STATIONARY;
+	VectorCopy( ent->r.currentOrigin, ent->client->drawnTrajectory.trBase );
 }
 
 void G_AttachBodyParts( gentity_t* ent ) {

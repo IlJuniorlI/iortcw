@@ -635,6 +635,9 @@ struct gclient_s {
 	int topMarker;
 	clientMarker_t clientMarkers[MAX_CLIENT_MARKERS];
 	clientMarker_t backupMarker;
+	// above sv_fps 20, the newest marker's trajectory: its snapshot's, or
+	// standing still after G_ResetMarkers
+	trajectory_t drawnTrajectory;
 
 	gentity_t       *tempHead;  // Gordon: storing a temporary head for bullet head shot detection
 
@@ -1461,5 +1464,6 @@ typedef enum
 
 // g_antilag.c
 void G_StoreClientPosition( gentity_t* ent );
+void G_StoreDrawnPosition( gentity_t *ent );
 void G_HistoricalTrace( gentity_t* ent, trace_t *results, const vec3_t start, const vec3_t mins, const vec3_t maxs, const vec3_t end, int passEntityNum, int contentmask );
 void G_ResetMarkers( gentity_t* ent );
