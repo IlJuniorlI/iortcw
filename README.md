@@ -179,6 +179,13 @@ The defaults for these variables differ depending on the target platform.
 * sv_cvarUnchecked ( 1 ) - Set to 0 to have clients that can't report their cvars (RTCW 1.41, older iortcw) break the rules while a rule names a cvar other than rate and snaps
 * sv_dlRate - bandwidth allotted to PK3 file downloads via UDP, in kbyte/s
 * sv_dlURL - the base of the HTTP or FTP site that holds custom pk3 files for your server
+* sv_ospStats ( 0 ) - Set to 1 to save OSP's rounds as stats files for rtcwPro's stats site and send them there (see "Round stats for rtcwPro's site" below); needs g_log
+* sv_ospStatsServerName, sv_ospStatsServerIp, sv_ospStatsCountry - The server's name ("" uses sv_hostname), address and two-letter country, as the stats files give them
+* sv_ospStatsGametypes ( 5,6,7 ), sv_ospStatsMinPlayers ( 6 ), sv_ospStatsMinRoundSecs ( 60 ) - Which rounds are saved: game types, least players with a player id, shortest round in seconds
+* sv_ospStatsDir ( ospstats ) - The stats data folder, in the home path unless a full path; fixed when the first map loads
+* sv_ospStatsKeyFile ( api_key.txt ) - The file that holds the stats site's API key, in the data folder unless a full path; fixed when the first map loads. The key is never a cvar and is never printed
+* sv_ospStatsUrl - The stats site's address (rtcwPro's, filled in): https, or http to this machine only; fixed when the first map loads
+* sv_ospStatsSend ( 1 ), sv_ospStatsTimeout ( 30 ), sv_ospStatsRetryMinutes ( 10 ), sv_ospStatsKeepSentDays ( 30 ) - Set Send to 0 to save rounds and send none; seconds a request may take; minutes to wait after the site didn't take a file; days to keep sent files (0 keeps them)
 * sv_snapsMin ( 0 ) - Minimum snapshots per second for every client, whatever its snaps asks for; at most sv_fps
 
 * com_ansiColor - enable use of ANSI escape codes in the terminal
@@ -264,6 +271,8 @@ The defaults for these variables differ depending on the target platform.
 * sv_cvar [ name in|out|include|exclude value [ value2 ] | name is value ... ] - (server) add a cvar rule players must keep, or list the rules
 * sv_cvarClear [ name ] - (server) remove a cvar rule, or all of them
 * violations - in a player's console, list the server's cvar rules with the player's own values; in the server console or by rcon, list the players breaking them
+* ospstats_check - (server) what the server does with OSP's round stats: the data folder, the stats site, whether an API key is set (its length only), the settings, libcurl, and the files waiting or set aside
+* ospstats_replay ( log file ) - (server) read a finished OSP log as the server would have, saving its rounds in the data folder's replay/outbox, which is never sent
 
 #### README for Users
 
@@ -320,6 +329,10 @@ Server CPU: in a test with 64 players in view of one another (63 test dummies an
 Round trip: the server compresses each snapshot against one the player has acknowledged, out of the last 32 it sent. When a player's round trip is longer than about 29 snapshots (about 230 ms at 125 snapshots a second, 725 ms at 40, 1.45 s at 20), every snapshot goes out whole, at about twice the size (85 KB/s instead of 46 with 12 players in view); a player whose rate can't carry that gets fewer snapshots.
 
 The netstats command shows, for each player, the snapshots and packets per second each way, KB/s, snapshots held back by the rate or sent whole, rate, snaps and ping.
+
+###### Round stats for rtcwPro's site (sv_ospStats)
+
+With sv_ospStats 1 the server saves each OSP round's stats as rtcwPro's stats files and sends them to rtcwPro's stats site, as OSP 0.9.2's ospstats.py does, in the background: the server never waits for the site. It reads OSP's log lines as the game writes them (g_log must be set). The API key goes in a file (sv_ospStatsKeyFile), never in a cvar. MP/misc/osp/README-wolfOSP.txt tells how to set it up: the settings, the key, the data folder, and what the console says.
 
 ###### Using HTTP/FTP Download Support (Server)
 You can enable redirected downloads on your server even if it's not

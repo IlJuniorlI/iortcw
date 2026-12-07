@@ -12,5 +12,13 @@
 #
 # The OSP release a package carries keeps its own version and date (OSP's
 # gamedate, set by OSP's build): an OSP update needs no change here.
+#
+# A version bump:
+#   1. WOLFOSP_VERSION and WOLFOSP_DATE below (the date: the release day);
+#   2. misc/osp/make-release.sh <OSP release zip>, which builds from a clean
+#      checkout without the git suffix and fills the version and date into
+#      README-wolfOSP.txt and the zip names;
+#   3. a tag wolfosp-<version> on the release commit.
+# Nothing else holds the version or the date.
 WOLFOSP_VERSION = 1.0
 WOLFOSP_DATE = 2026-12-07
