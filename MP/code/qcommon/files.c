@@ -216,6 +216,18 @@ static const unsigned int binpak_checksums[] = {
 	220076119u,	// Wild West (1.613)
 	2849242342u	// Wolftactics (1.0/1.01)
 };
+
+// wolfOSP: a pk3 whose checksum is on no list above still gives its cgame or
+// ui (a .so or .dll at its top level) when it holds wolfosp.sig with a
+// signature for that file by one of these Ed25519 public keys. OSP's
+// releases are signed this way, so a new one needs no new engine. The
+// private keys are kept outside the source tree; misc/osp/wolfosp-sign.py
+// makes keys and signs pk3s. See FS_CL_ExtractSignedFromPakFile.
+static const byte wolfosp_module_keys[][32] = {
+	// wolfOSP signing key 1, made 2026-12-07
+	{ 0x0b, 0x53, 0xc6, 0x52, 0xb4, 0x7e, 0x96, 0x65, 0xb0, 0xa7, 0xee, 0xeb, 0x09, 0xaf, 0x25, 0x71,
+	  0xff, 0x7c, 0xe2, 0x8b, 0x1b, 0xef, 0x26, 0xc6, 0x10, 0xe0, 0xfe, 0xbb, 0x32, 0xf3, 0xd0, 0x76 }
+};
 #endif
 
 #endif
@@ -1526,6 +1538,10 @@ Return the searchpath in "startSearch".
 =================
 */
 
+#if !defined( DEDICATED ) && !defined( STANDALONE )
+static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char *fullpath, const char *filename );
+#endif
+
 int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, qboolean unpure, int enableQvm)
 {
 	searchpath_t *search, *lastSearch;
@@ -1612,6 +1628,15 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 					}
 				}
 
+				// wolfOSP: or whether the pak holds a signature for the dll
+				// (like the extraction above, only from a pak the server
+				// lists when it is pure)
+				if (!whitelisted && FS_PakIsPure(pack)
+						&& FS_FOpenFileReadDir(dllName, search, NULL, qfalse, unpure) > 0)
+				{
+					whitelisted = FS_CL_ExtractSignedFromPakFile(search, netpath, dllName);
+				}
+
 				if (FS_FOpenFileReadDir(dllName, search, NULL, qfalse, unpure) > 0
 						&& whitelisted)
 #else
@@ -1640,6 +1665,62 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 #if !defined( DEDICATED )
 /*
 ==================
+FS_CL_WriteExtracted
+
+Makes the file at fullpath hold the length bytes at data, leaving it alone
+when it already does (a loaded dll may be locked). -1 when that fails, 0
+when the file already held them, 1 when it was written.
+==================
+*/
+static int FS_CL_WriteExtracted( const char *fullpath, const byte *data, int length ) {
+	char path[MAX_OSPATH];
+	FILE *f;
+	byte *old;
+	long oldLength;
+	qboolean same;
+	size_t n;
+
+	// if we have a local file, we need to compare the two
+	f = Sys_FOpen( fullpath, "rb" );
+	if ( f ) {
+		same = qfalse;
+		fseek( f, 0, SEEK_END );
+		oldLength = ftell( f );
+		fseek( f, 0, SEEK_SET );
+		if ( oldLength == length ) {
+			old = Z_Malloc( length + 1 );
+			same = fread( old, 1, length, f ) == (size_t)length
+				&& !memcmp( old, data, length );
+			Z_Free( old );
+		}
+		fclose( f );
+		if ( same ) {
+			return 0;
+		}
+	}
+
+	// write fullpath itself, the file the caller loads
+	Com_DPrintf( "FS_CL_WriteExtracted: writing '%s'\n", fullpath );
+	Q_strncpyz( path, fullpath, sizeof( path ) );
+	if ( FS_CreatePath( path ) ) {
+		return -1;
+	}
+	f = Sys_FOpen( fullpath, "wb" );
+	if ( !f ) {
+		Com_Printf( "Failed to open %s\n", fullpath );
+		return -1;
+	}
+	n = fwrite( data, 1, length, f );
+	if ( fclose( f ) != 0 || n != (size_t)length ) {
+		Com_Printf( "Failed to write %s\n", fullpath );
+		remove( fullpath );
+		return -1;
+	}
+	return 1;
+}
+
+/*
+==================
 FS_CL_ExtractFromPakFile
 
 NERVE - SMF - Extracts the latest file from a pak file.
@@ -1664,14 +1745,8 @@ NOTE TTimo:
 */
 qboolean FS_CL_ExtractFromPakFile( void *searchpath, const char *fullpath, const char *filename, const char *cvar_lastVersion ) {
 	int srcLength;
-	int destLength;
 	unsigned char   *srcData;
-	unsigned char   *destData;
-	qboolean needToCopy;
-	FILE            *destHandle;
-	int	read;
-
-	needToCopy = qtrue;
+	int written;
 
 	// read in compressed file
 	srcLength = FS_ReadFileDir(filename, searchpath, qfalse, (void **)&srcData);
@@ -1681,90 +1756,179 @@ qboolean FS_CL_ExtractFromPakFile( void *searchpath, const char *fullpath, const
 		return qfalse;
 	}
 
-	// read in local file
-	destHandle = Sys_FOpen( fullpath, "rb" );
+	written = FS_CL_WriteExtracted( fullpath, srcData, srcLength );
+	FS_FreeFile( srcData );
 
-	// if we have a local file, we need to compare the two
-	if ( destHandle ) {
-		fseek( destHandle, 0, SEEK_END );
-		destLength = ftell( destHandle );
-		fseek( destHandle, 0, SEEK_SET );
-
-		if ( destLength > 0 ) {
-			destData = (unsigned char*)Z_Malloc( destLength );
-
-			read = fread( destData, 1, destLength, destHandle );
-
-			if (read == 0) {
-				Com_Error (ERR_FATAL, "FS_CL_ExtractFromPakFile: 0 bytes read");
-			}
-
-			// compare files
-			if ( destLength == srcLength ) {
-				int i;
-
-				for ( i = 0; i < destLength; i++ ) {
-					if ( destData[i] != srcData[i] ) {
-						break;
-					}
-				}
-
-				if ( i == destLength ) {
-					needToCopy = qfalse;
-				}
-			}
-
-			Z_Free( destData ); // TTimo
-		}
-
-		fclose( destHandle );
+	if ( written < 0 ) {
+		return qfalse;
 	}
-
-	// write file
-	if ( needToCopy ) {
-		char path[MAX_OSPATH];
-		FILE *f;
-		size_t written;
-
-		// write fullpath itself, the file the caller loads. It is in the
-		// pak's own game folder; FS_FOpenFileWrite( filename ) wrote to the
-		// current one (fs_gamedir), another folder when the pak is in a lower
-		// one (fs_game set, cgame from main's mp_bin.pk3): the extracted file
-		// was never loaded, and whatever stood at fullpath was.
-		Com_DPrintf( "FS_CL_ExtractFromPakFile: writing '%s'\n", fullpath );
-		Q_strncpyz( path, fullpath, sizeof( path ) );
-		if ( FS_CreatePath( path ) ) {
-			FS_FreeFile( srcData );
-			return qfalse;
-		}
-		f = Sys_FOpen( fullpath, "wb" );
-		if ( !f ) {
-			Com_Printf( "Failed to open %s\n", fullpath );
-			FS_FreeFile( srcData );
-			return qfalse;
-		}
-
-		written = fwrite( srcData, 1, srcLength, f );
-
-		if ( fclose( f ) != 0 || written != (size_t)srcLength ) {
-			Com_Printf( "Failed to write %s\n", fullpath );
-			remove( fullpath );
-			FS_FreeFile( srcData );
-			return qfalse;
-		}
 
 #ifdef __linux__
-		// show_bug.cgi?id=463
-		// need to keep track of what versions we extract
-		if ( cvar_lastVersion ) {
-			Cvar_Set( cvar_lastVersion, Cvar_VariableString( "version" ) );
-		}
-#endif
+	// show_bug.cgi?id=463
+	// need to keep track of what versions we extract
+	if ( written && cvar_lastVersion ) {
+		Cvar_Set( cvar_lastVersion, Cvar_VariableString( "version" ) );
 	}
+#endif
 
-	FS_FreeFile( srcData );
 	return qtrue;
 }
+
+#ifndef STANDALONE
+#define WOLFOSP_SIG_FILE	"wolfosp.sig"
+#define WOLFOSP_SIG_HEADER	"wolfOSP signatures 1"
+// what is signed: this, a 0 byte, the module's name, a 0 byte, its contents
+#define WOLFOSP_SIG_PREFIX	"wolfOSP module 1"
+// no game module comes near this (OSP's are under 2 MB); it stops a bad pak
+// from making the client read a huge file to find its signature is wrong
+#define WOLFOSP_SIG_MAX_MODULE	( 16 * 1024 * 1024 )
+
+static int FS_HexDigit( char c ) {
+	if ( c >= '0' && c <= '9' ) {
+		return c - '0';
+	}
+	if ( c >= 'a' && c <= 'f' ) {
+		return c - 'a' + 10;
+	}
+	if ( c >= 'A' && c <= 'F' ) {
+		return c - 'A' + 10;
+	}
+	return -1;
+}
+
+/*
+==================
+FS_CL_FindModuleSignature
+
+Looks in a wolfosp.sig text for filename's line: "NAME HEX-SIGNATURE" (NAME
+matched without case). On success puts NAME as written there, which is what
+was signed, in name and the signature in sig.
+==================
+*/
+static qboolean FS_CL_FindModuleSignature( const char *text, const char *filename, char *name, int nameSize, byte *sig ) {
+	const char *line, *p, *end;
+	char word[MAX_QPATH];
+	int len, i, hi, lo;
+
+	// the first line says what the file is
+	len = strlen( WOLFOSP_SIG_HEADER );
+	if ( Q_strncmp( text, WOLFOSP_SIG_HEADER, len )
+			|| ( text[len] != '\n' && text[len] != '\r' ) ) {
+		return qfalse;
+	}
+
+	for ( line = strchr( text, '\n' ); line; line = strchr( line, '\n' ) ) {
+		line++;
+		p = line;
+		while ( *p == ' ' || *p == '\t' ) {
+			p++;
+		}
+		for ( end = p; *end && *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n'; end++ ) {
+		}
+		if ( end == p || end - p >= sizeof( word ) || end - p >= nameSize ) {
+			continue;
+		}
+		Com_Memcpy( word, p, end - p );
+		word[end - p] = 0;
+		if ( Q_stricmp( word, filename ) ) {
+			continue;
+		}
+
+		p = end;
+		while ( *p == ' ' || *p == '\t' ) {
+			p++;
+		}
+		for ( i = 0; i < 64; i++ ) {
+			hi = FS_HexDigit( p[i * 2] );
+			lo = hi < 0 ? -1 : FS_HexDigit( p[i * 2 + 1] );
+			if ( lo < 0 ) {
+				break;
+			}
+			sig[i] = ( hi << 4 ) | lo;
+		}
+		end = p + i * 2;
+		if ( i < 64 || ( *end && *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n' ) ) {
+			continue;
+		}
+
+		Q_strncpyz( name, word, nameSize );
+		return qtrue;
+	}
+	return qfalse;
+}
+
+/*
+==================
+FS_CL_ExtractSignedFromPakFile
+
+wolfOSP: FS_CL_ExtractFromPakFile for a pak on no checksum list. Extracts
+filename, a cgame or ui dll at the pak's top level, to fullpath only when
+the pak's wolfosp.sig holds a signature for it by one of
+wolfosp_module_keys; the bytes checked are the bytes written.
+==================
+*/
+static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char *fullpath, const char *filename ) {
+	char *text;
+	char name[MAX_QPATH];
+	byte sig[64];
+	byte *data, *msg;
+	int dataLength, msgLength, prefixLength, nameLength, i, written;
+	qboolean good;
+
+	if ( FS_ReadFileDir( WOLFOSP_SIG_FILE, search, qfalse, (void **)&text ) < 0 ) {
+		Com_Printf( "%s in %s: the pak is not known and has no %s, so it is not loaded\n",
+			filename, search->pack->pakFilename, WOLFOSP_SIG_FILE );
+		return qfalse;
+	}
+	good = FS_CL_FindModuleSignature( text, filename, name, sizeof( name ), sig );
+	FS_FreeFile( text );
+	if ( !good ) {
+		Com_Printf( S_COLOR_YELLOW "%s in %s: %s has no signature for it, so it is not loaded\n",
+			filename, search->pack->pakFilename, WOLFOSP_SIG_FILE );
+		return qfalse;
+	}
+
+	dataLength = FS_ReadFileDir( filename, search, qfalse, NULL );
+	if ( dataLength < 0 || dataLength > WOLFOSP_SIG_MAX_MODULE ) {
+		return qfalse;
+	}
+	dataLength = FS_ReadFileDir( filename, search, qfalse, (void **)&data );
+	if ( dataLength < 0 ) {
+		return qfalse;
+	}
+
+	prefixLength = strlen( WOLFOSP_SIG_PREFIX ) + 1;
+	nameLength = strlen( name ) + 1;
+	msgLength = prefixLength + nameLength + dataLength;
+	msg = malloc( msgLength );
+	if ( !msg ) {
+		FS_FreeFile( data );
+		return qfalse;
+	}
+	Com_Memcpy( msg, WOLFOSP_SIG_PREFIX, prefixLength );
+	Com_Memcpy( msg + prefixLength, name, nameLength );
+	Com_Memcpy( msg + prefixLength + nameLength, data, dataLength );
+
+	good = qfalse;
+	for ( i = 0; i < ARRAY_LEN( wolfosp_module_keys ) && !good; i++ ) {
+		good = Ed25519_Verify( sig, msg, msgLength, wolfosp_module_keys[i] );
+	}
+	free( msg );
+
+	if ( !good ) {
+		Com_Printf( S_COLOR_YELLOW "%s in %s: its signature is wrong, so it is not loaded\n",
+			filename, search->pack->pakFilename );
+		FS_FreeFile( data );
+		return qfalse;
+	}
+
+	Com_Printf( "%s in %s is signed for wolfOSP\n", filename, search->pack->pakFilename );
+	written = FS_CL_WriteExtracted( fullpath, data, dataLength );
+	FS_FreeFile( data );
+	return written >= 0 ? qtrue : qfalse;
+}
+#endif
+
 #endif
 
 /*

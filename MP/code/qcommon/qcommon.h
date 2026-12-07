@@ -969,6 +969,9 @@ char		*Com_MD5File(const char *filename, int length, const char *prefix, int pre
 #else
 char		*Com_PBMD5File( char *key );
 #endif
+// ed25519.c (client only): qtrue when sig (64 bytes) is pk's (32 bytes)
+// Ed25519 signature of the len bytes at msg
+qboolean	Ed25519_Verify( const byte *sig, const byte *msg, int len, const byte *pk );
 int         Com_Filter( char *filter, char *name, int casesensitive );
 int         Com_FilterPath( char *filter, char *name, int casesensitive );
 int         Com_RealTime( qtime_t *qtime );
