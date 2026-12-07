@@ -150,9 +150,14 @@ NET
 // schedule and clock drift per 50 ms of snapshot time).
 // NETCAP_CVAR_CHECK: a client's engine answers a server's questions about
 // the cvars its sv_cvar rules check ("cvarcheck", "cvarvalues").
+// NETCAP_OSP: wolfOSP, an engine made for OSP: the bits above, and it loads
+// OSP's signed client modules. It names no OSP version: a new OSP release
+// runs on the same engine, and checks the same bit. Should a later OSP need
+// something new from the engine, that gets a bit of its own.
 #define NETCAP_HIGH_FPS         1
 #define NETCAP_CVAR_CHECK       2
-#define NETCAPS                 "3"     // the bits above, as the cvar value
+#define NETCAP_OSP              4
+#define NETCAPS                 "7"     // the bits above, as the cvar value
 
 // a server's cvar rules (sv_cvar) name at most CVAR_CHECK_MAX cvars, each
 // name shorter than CVAR_CHECK_NAME_LEN, and compare values of up to

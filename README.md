@@ -126,7 +126,7 @@ The defaults for these variables differ depending on the target platform.
 * cl_consoleKeys - space delimited list of key names or characters that toggle the console
 * cl_mouseAccelStyle ( 0 )- Set to 1 for QuakeLive mouse acceleration behaviour, 0 for standard
 * cl_mouseAccelOffset ( 5 ) - Tuning the acceleration curve, see below
-* cl_netcaps (read only) - What the client supports, published in its userinfo: 1 = servers above sv_fps 20, 2 = answers the server's cvar rules
+* cl_netcaps (read only) - What the client supports, published in its userinfo: 1 = servers above sv_fps 20, 2 = answers the server's cvar rules, 4 = wolfOSP, an engine made for OSP (no OSP version: a new OSP release checks the same bit)
 
 * con_autochat ( 1 ) - Set to 0 to disable sending console input text as chat when there is not a slash at the beginning
 * con_autoclear ( 1 ) - Set to 0 to disable clearing console input text when console is closed
@@ -196,7 +196,7 @@ The defaults for these variables differ depending on the target platform.
 * com_protocol - Specify protocol version number for current iortcw protocol, see "Network protocols" section below (startup only)
 
 * sv_banFile - Name of the file that is used for storing the server bans
-* sv_netcaps (read only) - What the server supports, published in its serverinfo: 1 = sv_fps above 20, 2 = cvar rules
+* sv_netcaps (read only) - What the server supports, published in its serverinfo: 1 = sv_fps above 20, 2 = cvar rules, 4 = wolfOSP, an engine made for OSP
 
 * net_ip6 - IPv6 address to bind to
 * net_port6 - port to bind to using the ipv6 address
