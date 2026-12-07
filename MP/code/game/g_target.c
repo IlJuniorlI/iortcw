@@ -1065,6 +1065,7 @@ void target_rumble_use( gentity_t *ent, gentity_t *other, gentity_t *activator )
 	{
 		ent->spawnflags |= 1;
 		ent->think = 0;
+		ent->nextthink = 0;
 		ent->count = 0;
 	}
 }
