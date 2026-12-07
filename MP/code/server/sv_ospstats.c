@@ -46,7 +46,6 @@ float, so they come out the same whatever the FPU or the compiler flags.
 #define OS_OLD_ROUND		86400		// a round that started this much before the newest handled is old
 #define OS_MAX_UNIX			2147483648LL	// OSP's times are 32-bit: a larger one is not a time
 #define OS_MATCH_GAP		( 3 * 3600 )	// most seconds between a stopwatch match's two rounds
-#define OS_MAX_LINKS		10000		// OSP ids remembered with their cl_guid; oldest go first
 #define OS_ID_MARK			"05900590"	// every public OSP id starts with it, and no cl_guid the server logs
 #define OS_MAX_LINE			65536		// a longer log line is not read (no line OSP writes comes near)
 #define OS_DEFAULT_URL		"https://rtcwproapi.donkanator.com/submit"	// rtcwPro's stats site, as ospstats'
@@ -960,7 +959,7 @@ typedef struct osSlot_s {
 	int64_t team;
 	int playTeam;		// last Axis/Allies team
 	char ospId[33];		// the OSP client's public id (the server logs only that); "" none
-	char clGuid[33];	// "" none
+	char clGuid[33];	// "" none; not an id (a hash of the CD key, which players share), only in bkeys
 } osSlot_t;
 
 static osSlot_t *OS_NewSlot( int num, int64_t secs ) {
@@ -990,10 +989,6 @@ static void OS_Unref( osSlot_t *s ) {
 // key of the player's last WeaponStats (baselines): the same slot and ids
 static void OS_BKey( const osSlot_t *s, char *out, int size ) {
 	Com_sprintf( out, size, "%d|%s|%s", s->num, s->ospId[0] ? s->ospId : "-", s->clGuid[0] ? s->clGuid : "-" );
-}
-
-static qboolean OS_SlotHasId( const osSlot_t *s, const char *id ) {
-	return ( s->ospId[0] && !strcmp( s->ospId, id ) ) || ( s->clGuid[0] && !strcmp( s->clGuid, id ) );
 }
 
 static qboolean OS_Overlaps( const osSlot_t *a, const osSlot_t *b ) {
@@ -1197,10 +1192,6 @@ TRACKER
 */
 
 typedef struct {
-	char osp[33], guid[33];
-} osLink_t;
-
-typedef struct {
 	char bkey[80];
 	int64_t rounds;
 	osStats_t st;
@@ -1253,9 +1244,6 @@ typedef struct {
 	osSlot_t *slots[MAX_CLIENTS];
 	char *serverinfo;
 	osRound_t *round;
-	osLink_t *links;			// OSP id -> cl_guid (oldest first)
-	int numLinks, capLinks;
-	qboolean linksChanged;
 	// Slot.bkey -> the player's WeaponStats at the last round end. Kept across
 	// maps: OSP starts its numbers anew at the end of the first level on
 	// another map (so without warmup, that level's round still holds the
@@ -1352,32 +1340,16 @@ static qboolean OS_BaselineOfSlot( const osBaseline_t *b, int n ) {
 	return !strncmp( b->bkey, prefix, strlen( prefix ) );
 }
 
-static const char *OS_LinkOf( const osTracker_t *tr, const char *osp ) {
-	int i;
-
-	for ( i = 0; i < tr->numLinks; i++ ) {
-		if ( !strcmp( tr->links[i].osp, osp ) ) {
-			return tr->links[i].guid;
-		}
-	}
-	return NULL;
-}
-
-// s's ids that another connected slot has too (as its OSP id or its cl_guid)
+// s's OSP id, when another connected slot has it too
 static void OS_AddSharedIds( osTracker_t *tr, osSlot_t *s, osRound_t *r ) {
 	int i;
 
-	for ( i = 0; i < MAX_CLIENTS; i++ ) {
+	for ( i = 0; i < MAX_CLIENTS && s->ospId[0]; i++ ) {
 		osSlot_t *o = tr->slots[i];
 
-		if ( !o || o == s ) {
-			continue;
-		}
-		if ( s->ospId[0] && OS_SlotHasId( o, s->ospId ) ) {
+		if ( o && o != s && !strcmp( o->ospId, s->ospId ) ) {
 			OS_AddDup( r, s->ospId );
-		}
-		if ( s->clGuid[0] && OS_SlotHasId( o, s->clGuid ) ) {
-			OS_AddDup( r, s->clGuid );
+			return;
 		}
 	}
 }
@@ -1491,43 +1463,6 @@ static void OS_Finish( osTracker_t *tr, const char *why ) {
 
 /*
 ==================
-OS_LearnLinks
-
-Remembers OSP id -> cl_guid pairs (of a round that was saved), newest
-last; the oldest go when there are more than OS_MAX_LINKS.
-==================
-*/
-static void OS_LearnLinks( osTracker_t *tr, const osLink_t *links, int num ) {
-	int i, j;
-
-	for ( i = 0; i < num; i++ ) {
-		const char *have = OS_LinkOf( tr, links[i].osp );
-
-		if ( have && !strcmp( have, links[i].guid ) ) {
-			continue;
-		}
-		for ( j = 0; j < tr->numLinks; j++ ) {
-			if ( !strcmp( tr->links[j].osp, links[i].osp ) ) {
-				memmove( &tr->links[j], &tr->links[j + 1], ( tr->numLinks - j - 1 ) * sizeof( osLink_t ) );
-				tr->numLinks--;
-				break;
-			}
-		}
-		OS_GROW( tr->links, tr->numLinks, tr->capLinks );
-		tr->links[tr->numLinks++] = links[i];
-		tr->linksChanged = qtrue;
-	}
-	if ( tr->numLinks > OS_MAX_LINKS ) {
-		int drop = tr->numLinks - OS_MAX_LINKS;
-
-		memmove( tr->links, tr->links + drop, OS_MAX_LINKS * sizeof( osLink_t ) );
-		tr->numLinks = OS_MAX_LINKS;
-		tr->linksChanged = qtrue;
-	}
-}
-
-/*
-==================
 OS_TimeToBeat
 
 What OSP sets as the second round's time limit (g_nextTimeLimit, minutes;
@@ -1559,13 +1494,12 @@ static int OS_TimeToBeat( const osRound_t *r, double *out ) {
 ==================
 OS_Handled
 
-After a round that wasn't passed over, saved or not: the links of a saved
-one, and a stopwatch first round kept for the second (its players' numbers
-were kept when it ended).
+After a round that wasn't passed over, saved or not: a stopwatch first
+round is kept for the second (its players' numbers were kept when it ended).
 ==================
 */
 static void OS_Handled( osTracker_t *tr, const osRound_t *r, const osTotals_t *totals, int numTotals,
-	const osLink_t *links, int numLinks, qboolean saved ) {
+	qboolean saved ) {
 	char key[MAX_STRING_CHARS];
 
 	OS_RoundKey( r, key, sizeof( key ) );
@@ -1578,9 +1512,6 @@ static void OS_Handled( osTracker_t *tr, const osRound_t *r, const osTotals_t *t
 	}
 	if ( r->startUnix > tr->newest ) {
 		tr->newest = r->startUnix;
-	}
-	if ( saved ) {
-		OS_LearnLinks( tr, links, numLinks );
 	}
 	OS_FreeLastMatch( &tr->lastMatch );
 	if ( OS_Stopwatch( r ) && r->roundIdx == 0 ) {
@@ -1633,7 +1564,6 @@ static void OS_FreeTracker( osTracker_t *tr ) {
 	}
 	OS_FreeLastMatch( &tr->lastMatch );
 	free( tr->serverinfo );
-	free( tr->links );
 	free( tr->baselines );
 	free( tr->done );
 	free( tr->completed );
@@ -1872,8 +1802,9 @@ static void OS_OnClientGuid( osTracker_t *tr, int64_t secs, const char *rest ) {
 		return;
 	}
 	s = OS_TrSlot( tr, (int)n, secs );
-	// a public OSP id starts with OS_ID_MARK; a cl_guid that does is not used
-	// (a client can send anything as its cl_guid, and public ids are public)
+	// a public OSP id starts with OS_ID_MARK; a cl_guid that does is not kept
+	// (a client can send anything as its cl_guid, and public ids are public;
+	// the bkeys hold cl_guids as ospstats.py's state.json does)
 	s->ospId[0] = 0;
 	if ( OS_ValidId( a, aEnd - a, id ) && !strncmp( id, OS_ID_MARK, strlen( OS_ID_MARK ) ) ) {
 		Q_strncpyz( s->ospId, id, sizeof( s->ospId ) );
@@ -2230,40 +2161,32 @@ typedef struct {
 	char winner[8];
 	osTotals_t *totals;			// player id -> this round's numbers: for round 2
 	int numTotals;
-	osLink_t *links;			// OSP id -> cl_guid of the players in the file
-	int numLinks;
 	char problems[2][160];		// reasons the round can't be sent at all
 	int numProblems;
 	qboolean second;			// a stopwatch second round: holds both rounds
-	int unidentified;			// players without an id: left out
-	int shared;					// players whose ids another player had at the same time: left out
+	int unidentified;			// players without an OSP id: left out
+	int shared;					// players whose OSP id another player had at the same time: left out
 	int kept;					// players whose OSP stats hold rounds not seen: left out
 } osBuilt_t;
 
 static void OS_FreeBuilt( osBuilt_t *b ) {
 	OB_Free( &b->doc );
 	free( b->totals );
-	free( b->links );
 }
 
 /*
 ==================
 OS_PublicId
 
-The id a player's stats go under: their cl_guid, else the OSP id (or the
-cl_guid it was seen with). qfalse: no id, or only ids two players had at
-once.
+The id a player's stats go under: their OSP id. Never the cl_guid, which
+iortcw makes from the CD key (USE_PBMD5): players who share a key send the
+same one, and their rounds would add up under one id. qfalse: no OSP id, or
+one two players had at once.
 ==================
 */
-static qboolean OS_PublicId( const osTracker_t *tr, const osRound_t *r, const osSlot_t *slot, char *out ) {
-	if ( slot->clGuid[0] && !OS_HasDup( r, slot->clGuid ) ) {
-		Q_strncpyz( out, slot->clGuid, 33 );
-		return qtrue;
-	}
+static qboolean OS_PublicId( const osRound_t *r, const osSlot_t *slot, char *out ) {
 	if ( slot->ospId[0] && !OS_HasDup( r, slot->ospId ) ) {
-		const char *linked = OS_LinkOf( tr, slot->ospId );
-
-		Q_strncpyz( out, linked && !OS_HasDup( r, linked ) ? linked : slot->ospId, 33 );
+		Q_strncpyz( out, slot->ospId, 33 );
 		return qtrue;
 	}
 	return qfalse;
@@ -2525,7 +2448,7 @@ static void OS_Build( osTracker_t *tr, const osRound_t *r, osBuilt_t *out ) {
 	// two players: neither is used
 	ids = OS_Alloc( ( r->numPlayers + 1 ) * sizeof( *ids ) );
 	for ( i = 0; i < r->numPlayers; i++ ) {
-		if ( !OS_PublicId( tr, r, r->players[i].slot, ids[i] ) ) {
+		if ( !OS_PublicId( r, r->players[i].slot, ids[i] ) ) {
 			ids[i][0] = 0;
 		}
 	}
@@ -2579,7 +2502,7 @@ static void OS_Build( osTracker_t *tr, const osRound_t *r, osBuilt_t *out ) {
 		shares[i] = st;
 		hasShare[i] = qtrue;
 		if ( !ids[i][0] ) {
-			if ( p->slot->ospId[0] || p->slot->clGuid[0] ) {
+			if ( p->slot->ospId[0] ) {
 				out->shared++;
 			} else {
 				out->unidentified++;
@@ -2642,24 +2565,6 @@ static void OS_Build( osTracker_t *tr, const osRound_t *r, osBuilt_t *out ) {
 		if ( !latest[j] || p->slot->since >= latest[j]->slot->since ) {
 			latest[j] = p;
 		}
-	}
-
-	// the OSP id -> cl_guid links of the players in the file
-	out->links = OS_Alloc( ( r->numPlayers + 1 ) * sizeof( osLink_t ) );
-	for ( i = 0; i < r->numPlayers; i++ ) {
-		const osSlot_t *slot = r->players[i].slot;
-
-		if ( !ids[i][0] || !OS_FindTotals( out->totals, out->numTotals, ids[i] ) || !slot->ospId[0]
-			|| strcmp( ids[i], slot->clGuid ) || OS_HasDup( r, slot->ospId ) ) {
-			continue;
-		}
-		for ( j = 0; j < out->numLinks && strcmp( out->links[j].osp, slot->ospId ); j++ ) {
-		}
-		if ( j == out->numLinks ) {
-			out->numLinks++;
-			Q_strncpyz( out->links[j].osp, slot->ospId, 33 );
-		}
-		Q_strncpyz( out->links[j].guid, slot->clGuid, 33 );
 	}
 
 	// stats and wstats, by player id; stats then by team (Allied, Axis)
@@ -2952,11 +2857,11 @@ static const char *OS_Path( const char *dir, const char *sub, const char *name )
 OS_WriteAtomic
 
 Writes data to path.tmp and puts it in path's place; with sync, flushed to
-the disk first (a stats file). links.json and state.json are written
-without: they are written during play and after each file sent, and the
-server frame must not wait on the disk for them. A crash may then leave one
-damaged, which is moved aside when it is next read (what it held is learnt
-again: links as players connect, waits from the site's answers).
+the disk first (a stats file). state.json is written without: it is
+written after each file sent, and the server frame must not wait on the
+disk for it. A crash may then leave it damaged, and it is moved aside when
+it is next read (the waits it held are learnt again from the site's
+answers).
 ==================
 */
 static qboolean OS_WriteAtomic( const char *path, const char *data, int len, qboolean sync ) {
@@ -3051,7 +2956,7 @@ static void OS_HandleCompleted( osTracker_t *tr ) {
 		tr->rounds++;
 		if ( !r->passedOver ) {
 			OS_Build( tr, r, &b );
-			OS_Handled( tr, r, b.totals, b.numTotals, b.links, b.numLinks, OS_Deliver( tr, r, &b ) );
+			OS_Handled( tr, r, b.totals, b.numTotals, OS_Deliver( tr, r, &b ) );
 			OS_FreeBuilt( &b );
 		}
 		OS_FreeRound( r );
@@ -3064,14 +2969,14 @@ static void OS_HandleCompleted( osTracker_t *tr ) {
 
 READING JSON
 
-links.json, read as Python's json module reads it: what it refuses is
-refused here too.
+state.json and the stats files (their match id), read as Python's json
+module reads them: what it refuses is refused here too.
 
 =============================================================================
 */
 
 #define OJ_MAX_DEPTH	100
-#define OS_MAX_JSON		( 64 * 1024 * 1024 )	// a larger links.json, state.json or stats file is not read
+#define OS_MAX_JSON		( 64 * 1024 * 1024 )	// a larger state.json or stats file is not read
 
 typedef enum { OJ_NULL, OJ_BOOL, OJ_NUM, OJ_STR, OJ_ARR, OJ_OBJ } ojType_t;
 
@@ -3421,12 +3326,13 @@ THE DATA FOLDER
 
 outbox/ (stats files waiting to be sent; one that can't be is set aside
 there as .rejected, .bad or .unknown), sent/ (sent files, kept for
-sv_ospStatsKeepSentDays days), links.json, state.json and ospstats.lock:
-ospstats.py's data_dir, files and formats, so a server can take over an
-ospstats.py's data folder, outbox and all.
+sv_ospStatsKeepSentDays days), state.json and ospstats.lock: ospstats.py's
+data_dir, files and formats, so a server can take over an ospstats.py's data
+folder, outbox and all (its links.json is not read: players' stats go under
+their OSP id, never a cl_guid).
 
 One server sends from a data folder: the one that holds its ospstats.lock;
-it also keeps links.json and sent/. Another server using the
+it also keeps sent/. Another server using the
 same folder (two servers run by one user share the default one) saves its
 rounds in the outbox and leaves them to that one, and takes the lock over
 at a map start once it is free. ospstats.py takes the same lock, so an
@@ -3610,140 +3516,6 @@ static void OS_SetAsideDamaged( const char *path, const char *why ) {
 	} else {
 		Com_Printf( S_COLOR_YELLOW "ospstats: %s is damaged, and cannot be moved aside (%s)\n", path, why );
 	}
-}
-
-static qboolean OS_LowerId( const char *s ) {
-	int i;
-
-	for ( i = 0; i < 32; i++ ) {
-		if ( !OS_IsDigit( s[i] ) && !( s[i] >= 'a' && s[i] <= 'f' ) ) {
-			return qfalse;
-		}
-	}
-	return s[32] == 0;
-}
-
-// a member of links.json, where it was written
-typedef struct {
-	const char *osp;
-	const ojValue_t *guid;
-	int pos;
-} osLinkAt_t;
-
-static int OS_CompareLinkIds( const void *a, const void *b ) {
-	const osLinkAt_t *x = a, *y = b;
-	int c = strcmp( x->osp, y->osp );
-
-	return c ? c : x->pos - y->pos;
-}
-
-static int OS_CompareLinkPos( const void *a, const void *b ) {
-	return ( (const osLinkAt_t *)a )->pos - ( (const osLinkAt_t *)b )->pos;
-}
-
-/*
-==================
-OS_LoadLinks
-
-dir's links.json (OSP id -> cl_guid, oldest first), checked as ospstats'
-read_links checks it, with the links tr learnt before on top. A damaged
-file is moved aside when own (this server keeps the file; ospstats.py
-refuses to start instead): the links are learnt again.
-==================
-*/
-static void OS_LoadLinks( osTracker_t *tr, const char *dir, qboolean own ) {
-	char path[MAX_OSPATH];
-	osLink_t *mine = tr->links;
-	int numMine = tr->numLinks;
-	ojValue_t v;
-	char *text;
-	int len, i, n;
-	qboolean ok;
-
-	Q_strncpyz( path, OS_Path( dir, "links.json", NULL ), sizeof( path ) );
-	tr->links = NULL;
-	tr->numLinks = tr->capLinks = 0;
-	text = OS_ReadFile( path, &len );
-	if ( text ) {
-		// (null is no links, as in read_links, which can't tell it from no file)
-		ok = OJ_Parse( text, len, &v ) && ( v.type == OJ_OBJ || v.type == OJ_NULL );
-		if ( ok && v.num ) {
-			// as a Python dict: a name written twice has its first place and its
-			// last value, and only that value counts
-			osLinkAt_t *at = OS_Alloc( v.num * sizeof( *at ) );
-
-			for ( i = 0; i < v.num; i++ ) {
-				at[i].osp = v.keys[i];
-				at[i].guid = &v.items[i];
-				at[i].pos = i;
-			}
-			qsort( at, v.num, sizeof( *at ), OS_CompareLinkIds );
-			for ( i = n = 0; i < v.num; i++ ) {
-				if ( n && !strcmp( at[n - 1].osp, at[i].osp ) ) {
-					at[n - 1].guid = at[i].guid;
-				} else {
-					at[n++] = at[i];
-				}
-			}
-			for ( i = 0; ok && i < n; i++ ) {
-				const ojValue_t *g = at[i].guid;
-
-				ok = g->type == OJ_STR && OS_LowerId( at[i].osp ) && OS_LowerId( g->s )
-					&& !strncmp( at[i].osp, OS_ID_MARK, 8 ) && strncmp( g->s, OS_ID_MARK, 8 );
-			}
-			if ( ok ) {
-				qsort( at, n, sizeof( *at ), OS_CompareLinkPos );
-				tr->links = OS_Alloc( n * sizeof( osLink_t ) );
-				for ( i = 0; i < n; i++ ) {
-					Q_strncpyz( tr->links[i].osp, at[i].osp, sizeof( tr->links[i].osp ) );
-					Q_strncpyz( tr->links[i].guid, at[i].guid->s, sizeof( tr->links[i].guid ) );
-				}
-				tr->numLinks = tr->capLinks = n;
-			}
-			free( at );
-		}
-		OJ_Free( &v );
-		free( text );
-		if ( !ok ) {
-			if ( own ) {
-				OS_SetAsideDamaged( path, "the OSP ids linked to a cl_guid are learnt again" );
-			} else {
-				Com_Printf( S_COLOR_YELLOW "ospstats: %s is damaged; not used\n", path );
-			}
-		}
-	} else if ( OS_FileExists( path ) ) {
-		Com_Printf( S_COLOR_YELLOW "ospstats: cannot read %s (%s); the OSP ids linked to a cl_guid are learnt again\n",
-			path, strerror( errno ) );
-	}
-	tr->linksChanged = qfalse;
-	if ( numMine ) {
-		OS_LearnLinks( tr, mine, numMine );
-	}
-	free( mine );
-}
-
-// links.json, when the links changed (oldest first: the oldest go when there are too many)
-static void OS_SaveLinks( osTracker_t *tr ) {
-	const char *path = OS_Path( tr->dir, "links.json", NULL );
-	osBuf_t b;
-	int i;
-
-	Com_Memset( &b, 0, sizeof( b ) );
-	OB_Str( &b, "{" );
-	for ( i = 0; i < tr->numLinks; i++ ) {
-		OB_Str( &b, i ? ", \"" : "\"" );
-		OB_Str( &b, tr->links[i].osp );
-		OB_Str( &b, "\": \"" );
-		OB_Str( &b, tr->links[i].guid );
-		OB_Str( &b, "\"" );
-	}
-	OB_Str( &b, "}" );
-	if ( OS_WriteAtomic( path, b.s, b.len, qfalse ) ) {
-		tr->linksChanged = qfalse;
-	} else {
-		Com_Printf( S_COLOR_YELLOW "ospstats: cannot write %s (%s)\n", path, strerror( errno ) );
-	}
-	OB_Free( &b );
 }
 
 /*
@@ -4809,7 +4581,7 @@ static time_t os_nextClean;		// when sent/ is cleaned next
 OS_Own
 
 Whether this server holds the data folder's lock, taking it when it is
-free: the server that holds it sends, and keeps links.json and sent/.
+free: the server that holds it sends, and keeps sent/.
 ==================
 */
 static qboolean OS_Own( void ) {
@@ -4839,11 +4611,6 @@ static qboolean OS_Own( void ) {
 		os_toldShared = qfalse;
 	}
 	os_owner = qtrue;
-	// what the last owner learnt, and what this server learnt meanwhile
-	OS_LoadLinks( &os_live, os_live.dir, qtrue );
-	if ( os_live.linksChanged ) {
-		OS_SaveLinks( &os_live );
-	}
 	OS_LoadState();
 	os_nextClean = 0;
 	if ( os_live.s.send ) {
@@ -4922,9 +4689,7 @@ void SV_OspStatsGameOpen( const char *qpath, fileHandle_t f, fsMode_t mode ) {
 		OS_InitTracker( &os_live, "ospstats", OS_DataDir(), &s );
 		os_liveOn = qtrue;
 		os_toldShared = qfalse;
-		if ( !OS_Own() ) {
-			OS_LoadLinks( &os_live, os_live.dir, qfalse );
-		}
+		OS_Own();
 	} else {
 		os_live.s = s;
 		OS_Own();		// another server may have left the folder
@@ -4954,9 +4719,6 @@ void SV_OspStatsGameWrite( const void *data, int len, fileHandle_t f ) {
 				}
 				os_line[os_lineLen] = 0;
 				OS_Feed( &os_live, os_line );
-				if ( os_owner && os_live.linksChanged ) {
-					OS_SaveLinks( &os_live );
-				}
 			}
 			os_lineLen = 0;
 			os_lineTooLong = qfalse;
@@ -5006,9 +4768,8 @@ SV_OspStatsReplay_f
 
 ospstats_replay <log>: reads a finished g_log file (a path in the game's
 folders, as g_log) as the server would have read it, and saves its rounds
-in the data folder's replay/outbox, which is never sent. Starts with what
-the server knows of the players' ids (its links, or links.json when stats
-are off), and changes nothing of the server's own.
+in the data folder's replay/outbox, which is never sent. Changes nothing
+of the server's own.
 ==================
 */
 static void SV_OspStatsReplay_f( void ) {
@@ -5032,15 +4793,6 @@ static void SV_OspStatsReplay_f( void ) {
 		return;
 	}
 	OS_InitTracker( &tr, "ospstats replay", OS_Path( OS_DataDir(), "replay", NULL ), &s );
-	if ( os_liveOn ) {
-		if ( os_live.numLinks ) {
-			tr.links = OS_Alloc( os_live.numLinks * sizeof( osLink_t ) );
-			Com_Memcpy( tr.links, os_live.links, os_live.numLinks * sizeof( osLink_t ) );
-			tr.numLinks = tr.capLinks = os_live.numLinks;
-		}
-	} else {
-		OS_LoadLinks( &tr, OS_DataDir(), qfalse );
-	}
 	OS_Say( &tr, "reading %s (%d bytes); rounds go to %s", Cmd_Argv( 1 ), len, OS_Path( tr.dir, "outbox", NULL ) );
 	buf = OS_Alloc( 65536 );
 	line = OS_Alloc( OS_MAX_LINE );

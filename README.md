@@ -332,7 +332,7 @@ The netstats command shows, for each player, the snapshots and packets per secon
 
 ###### Round stats for rtcwPro's site (sv_ospStats)
 
-With sv_ospStats 1 the server saves each OSP round's stats as rtcwPro's stats files and sends them to rtcwPro's stats site, as OSP 0.9.2's ospstats.py does, in the background: the server never waits for the site. It reads OSP's log lines as the game writes them (g_log must be set). The API key goes in a file (sv_ospStatsKeyFile), never in a cvar. MP/misc/osp/README-wolfOSP.txt tells how to set it up: the settings, the key, the data folder, and what the console says.
+With sv_ospStats 1 the server saves each OSP round's stats as rtcwPro's stats files and sends them to rtcwPro's stats site, as OSP 0.9.2's ospstats.py does (but with each player under their OSP id, never the cl_guid, which players who share a CD key share), in the background: the server never waits for the site. It reads OSP's log lines as the game writes them (g_log must be set). The API key goes in a file (sv_ospStatsKeyFile), never in a cvar. MP/misc/osp/README-wolfOSP.txt tells how to set it up: the settings, the key, the data folder, and what the console says.
 
 ###### Using HTTP/FTP Download Support (Server)
 You can enable redirected downloads on your server even if it's not

@@ -136,10 +136,10 @@ user the game files belong to, never as root):
 ----------------------------------------
 
 The server can send each OSP round's stats to rtcwPro's stats site, the way
-rtcwPro servers do: players then find their OSP rounds on the site with
-their other rounds. This is OSP 0.9.2's ospstats.py, built into the
-server: it makes the same files and sends them the same way, so OSP's
-ospstats/ folder is not needed (and not in this zip).
+rtcwPro servers do, with each player under their OSP id (5.5). This is
+OSP 0.9.2's ospstats.py, built into the server: it makes the same files,
+but for the player ids, and sends them the same way, so OSP's ospstats/
+folder is not needed (and not in this zip).
 
 It reads OSP's log lines as the game writes them; it doesn't read the log
 file, so a log rotated or replaced while the server runs loses nothing.
@@ -229,22 +229,24 @@ handed out by a web server for fast downloads (sv_dlURL).
 
 5.5 Player ids
 
-The site keeps each player's stats under a player id:
+The site keeps each player's stats under a player id: their OSP id. OSP
+0.9.3's client makes a random key the first time it loads a map and keeps
+it in osp/ospkey.dat; the server logs only a hash of it (the public id, 32
+hex digits starting with 05900590), and that is what is sent.
 
-  - a player whose game sends a cl_guid (wolfOSP, iortcw, rtcwPro's
-    client) is kept under it, so their OSP rounds join their rtcwPro rounds;
-  - otherwise OSP 0.9.3's client id is used: the client makes a random key
-    the first time it loads a map and keeps it in osp/ospkey.dat; the
-    server logs only a hash of it (the public id, 32 hex digits starting
-    with 05900590), and that is what is sent. When a player had both in a
-    round that was saved, the server remembers that they belong together
-    (links.json in the data folder) and uses the cl_guid from then on.
+The cl_guid is not used: wolfOSP and iortcw make it from the CD key, so
+players who share a key send the same one, and their rounds would add up
+under one id. So OSP rounds don't join the rounds a player has on the site
+under their cl_guid (from rtcwPro servers, or sent by OSP 0.9.2's
+ospstats.py, which used the cl_guid).
 
 Limits: ids can be faked by someone who edits their files or their client
 (they are good for stats, not for bans); a player who deletes
-osp/ospkey.dat or moves to another computer gets a new OSP id; two players
-with the same id at the same time are both left out under it that round;
-players without any id (old clients, bots) are left out of the file. OSP
+osp/ospkey.dat or moves to another computer gets a new OSP id, and one
+whose osp folder can't be written to gets a new one each time the game
+starts; two players with the same OSP id at the same time are both left
+out that round; players without an OSP id (old OSP clients, bots) are left
+out of the file. OSP
 adds up a player's numbers over rounds it doesn't reset them in between;
 the server takes off what the player had at the end of the round before,
 and leaves out a player whose numbers also hold a round it didn't see.
@@ -255,7 +257,6 @@ and leaves out a player whose numbers also hold a round it didn't see.
     sent/          sent rounds, kept sv_ospStatsKeepSentDays from when sent
     state.json     when to send again, after the site asked to wait or didn't
                    answer
-    links.json     OSP ids that belong to a cl_guid (the newest 10000)
     ospstats.lock  held by the server that sends from the folder
     replay/        ospstats_replay's files (5.7), never sent
 
@@ -281,18 +282,18 @@ Files set aside, in outbox/, not sent again:
 To send one again, rename it back to NAME (ending in .json).
 
 Several servers may share one data folder (the same sv_ospStatsDir): each
-saves its rounds in it, and the one that holds the lock sends them all and
-keeps links.json; when it quits, another takes over at its next map start.
-The data folder of OSP 0.9.2's ospstats.py can be used as it is (the same
-files and formats): stop ospstats.py first, or it keeps the lock and the
-server leaves the sending to it.
+saves its rounds in it, and the one that holds the lock sends them all;
+when it quits, another takes over at its next map start. The data folder
+of OSP 0.9.2's ospstats.py can be used as it is (the same files and
+formats; its links.json, of OSP ids and cl_guids, is not read): stop
+ospstats.py first, or it keeps the lock and the server leaves the sending
+to it.
 
-A state.json or links.json that can't be read is moved aside, as
-NAME.damaged, and started anew (the waits; the links are learnt again as
-players connect), where ospstats.py stops instead: a server shouldn't stop
-saving rounds over its bookkeeping. They are written without waiting for
-the disk, so a crash may leave one damaged; stats files are written to the
-disk before they count as saved.
+A state.json that can't be read is moved aside, as state.json.damaged, and
+started anew (the waits), where ospstats.py stops instead: a server
+shouldn't stop saving rounds over its bookkeeping. It is written without
+waiting for the disk, so a crash may leave it damaged; stats files are
+written to the disk before they count as saved.
 
 5.7 Commands
 
@@ -339,8 +340,8 @@ players), or why not; and for each file, whether it was sent.
     keeps such rounds (rtcwPro's doesn't below 5).
 
 "N player(s) without a player id left out"
-    They use an old OSP client and their game sends no cl_guid: with sv_pure
-    1 players need OSP 0.9.3's client.
+    Bots, or players on an OSP client older than 0.9.2, which sends no OSP
+    key: with sv_pure 1 players need OSP 0.9.3's client.
 
 "... the second round of a stopwatch match whose first round was not seen"
 (or "... wasn't sent")
