@@ -39,12 +39,9 @@ For Win32:
 2. Copy the following files into RTCW's install directory: 
      
      ioWolfMP.x86.exe
-     ioWolfSP.x86.exe
      ioWolfDED.x86.exe
      renderer_mp_opengl1_x86.dll
      renderer_mp_rend2_x86.dll
-     renderer_sp_opengl1_x86.dll
-     renderer_sp_rend2_x86.dll
      
    These can be found in build/release-mingw32-x86 after compiling, or bug
    someone to release binaries.
@@ -54,7 +51,7 @@ For Win32:
   RUNNING
 -------------------------------------------------------------------------------
 
-1. Start iowolfmp/iowolfsp. (ioWolfMP.x86.exe/ioWolfSP.x86.exe on Win32)
+1. Start iowolfmp. (ioWolfMP.x86.exe on Win32)
  
 2. Open the console (the default key is tilde ~) and type 
 `/cl_renderer rend2` and press enter

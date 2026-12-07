@@ -29,7 +29,7 @@ Some of the major features currently implemented are:
 
 The map editor and associated compiling tools are not included. We suggest you use a modern copy from http://icculus.org/gtkradiant/.
 
-The original id software readme that accompanied the RTCW source release is named README.txt and is contained within the source tree of both MP and SP games.
+The original id software readme that accompanied the RTCW source release is named README.txt and is contained within the MP source tree. This tree builds the multiplayer game only: the single-player game (SP) is not part of it.
 
 ### Quick Start Guide
 
@@ -37,9 +37,9 @@ The original id software readme that accompanied the RTCW source release is name
   2. Browse to the iortcw project release folder: https://github.com/iortcw/iortcw/releases. 
   3. Download the latest release file for your operating system, as well as patch-data-141.zip.  As of this writing, the latest version of the iortcw release file is v1.51c.
   4. Extract the latest release zip into a location where you would like to have your installation going forward (For example: c:\Games\iortcw\ in Windows or /home/joe/Games/iortcw/ in Linux).
-  5. Go to the location of your original existing installation, open the “Main” folder, and copy the following files over to your iortcw's  “Main” folder for the single player campaign: **pak0.pk3, sp_pak1.pk3, sp_pak2.pk3, and sp_pak3.pk3**. For multiplayer, copy the following files to your iortcw's “Main” folder: **mp_bin.pk3, mp_pak0.pk3, mp_pak1.pk3, mp_pak2.pk3, mp_pak3.pk3, mp_pak4.pk3, mp_pak5.pk3, mp_pakmaps0.pk3, mp_pakmaps1.pk3, mp_pakmaps2.pk3, mp_pakmaps3.pk3, mp_pakmaps4.pk3, mp_pakmaps5.pk3, and mp_pakmaps6.pk3**.  
-  6. Extract the contents of patch-data-141.zip (or a newer version in the meantime) into your iortcw folder and merge patch-data-141's content into your iortcw folder.  For German, Spanish, French or Italian language support in-game, also extract the contents of one of the respective "patch-data-SP-language" zip files into your iortcw's "Main" folder.
-  7. Go to your iortcw installation folder and start either the “iowolfsp*” file for single player or “iowolfmp*” for multiplayer.  If your system uses a 64-bit processor, run the single player or multiplayer file that ends with **x64**. 
+  5. Go to the location of your original existing installation, open the “Main” folder, and copy the following files to your iortcw's “Main” folder: **mp_bin.pk3, mp_pak0.pk3, mp_pak1.pk3, mp_pak2.pk3, mp_pak3.pk3, mp_pak4.pk3, mp_pak5.pk3, mp_pakmaps0.pk3, mp_pakmaps1.pk3, mp_pakmaps2.pk3, mp_pakmaps3.pk3, mp_pakmaps4.pk3, mp_pakmaps5.pk3, and mp_pakmaps6.pk3**.  
+  6. Extract the contents of patch-data-141.zip (or a newer version in the meantime) into your iortcw folder and merge patch-data-141's content into your iortcw folder.
+  7. Go to your iortcw installation folder and start the “iowolfmp*” file.  If your system uses a 64-bit processor, run the file that ends with **x64**. 
 
 ### Compilation and installation
 
@@ -54,7 +54,7 @@ The original id software readme that accompanied the RTCW source release is name
   1. Install MacOSX SDK packages from XCode.  For maximum compatibility, use XCode 3.2.6 on 10.6 Snow Leopard with MacOSX10.5sdk.
   2. Change to the directory containing the game source you wish to build.
   3. Run './make-macosx-ub.sh'
-  4. Copy the resulting iowolfmp.app or iowolfsp.app in /build/release-darwin-ub to your /Applications/iortcw folder.
+  4. Copy the resulting iowolfmp.app in /build/release-darwin-ub to your /Applications/iortcw folder.
 
 ##### Installation, for *nix
   1. Set the COPYDIR variable in the shell to be where you installed RTCW
@@ -77,13 +77,13 @@ Makefile.local:
   * V                   - set to show cc command line when building
   * DEFAULT_BASEDIR     - extra path to search for main and such
   * BUILD_SERVER        - build the 'iowolfded' server binary
-  * BUILD_CLIENT        - build the 'iowolfmp' or 'iowolfsp' client binary
+  * BUILD_CLIENT        - build the 'iowolfmp' client binary
   * BUILD_BASEGAME      - build the 'main' binaries
   * BUILD_GAME_SO       - build the game shared libraries
   * BUILD_GAME_QVM      - build the game qvms
   * BUILD_STANDALONE    - build binaries suited for stand-alone games
   * SERVERBIN           - rename 'iowolfded' server binary
-  * CLIENTBIN           - rename 'iowolfmp' or 'iowolfsp' client binary
+  * CLIENTBIN           - rename 'iowolfmp' client binary
   * USE_RENDERER_DLOPEN - build and use the renderer in a library
   * USE_YACC            - use yacc to update code/tools/lcc/lburg/gram.c
   * BASEGAME            - rename 'main'
@@ -398,10 +398,6 @@ On Windows Vista, Windows 7, and Windows 10 will use a directory like:
 You can revert to the old single-user behaviour by setting the fs_homepath cvar to the directory where iortcw is installed.  For example:
 
 	ioWolfMP.exe +set fs_homepath "c:\iortcw"
-    
-or
-
-	ioWolfSP.exe +set fs_homepath "c:\iortcw"
     
 Note that this cvar MUST be set as a command line parameter.
 
