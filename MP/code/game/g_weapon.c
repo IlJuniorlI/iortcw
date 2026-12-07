@@ -1610,7 +1610,9 @@ void Bullet_Fire_Extended( gentity_t *source, gentity_t *attacker, vec3_t start,
 
 	damage *= s_quadFactor;
 
-	G_HistoricalTrace( source, &tr, start, NULL, NULL, end, source->s.number, MASK_SHOT );
+	// on through a breaking func_explosive (the source, which the trace
+	// passes) it is still the attacker's shot: rewind to the attacker's time
+	G_HistoricalTrace( source->client ? source : attacker, &tr, start, NULL, NULL, end, source->s.number, MASK_SHOT );
 
 	// DHM - Nerve :: only in single player
 	if ( g_gametype.integer == GT_SINGLE_PLAYER ) {
