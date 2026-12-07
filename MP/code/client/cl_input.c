@@ -591,11 +591,35 @@ void CL_MouseMove(usercmd_t *cmd) {
 
 /*
 ==============
+CL_CmdRuns
+
+Whether the server will move the player for the command being made now,
+at cl.serverTime. The game skips a command whose time doesn't pass the
+time the player's last move ran to, and with pmove_fixed it runs each move
+to the end of its pmove_msec step, so it moves only for the first command
+made in each step: the one whose step is past the previous command's.
+Some of the game's code still sees the others (CL_CmdButtons).
+==============
+*/
+static qboolean CL_CmdRuns( void ) {
+	int prevTime = cl.cmds[( cl.cmdNumber - 1 ) & CMD_MASK].serverTime;
+	int step = 1;
+
+	if ( Cvar_VariableIntegerValue( "pmove_fixed" ) ) {
+		// kept to 8-33 as the game keeps it
+		step = Com_Clamp( 8, 33, Cvar_VariableIntegerValue( "pmove_msec" ) );
+	}
+	return ( cl.serverTime + step - 1 ) / step != ( prevTime + step - 1 ) / step;
+}
+
+/*
+==============
 CL_CmdButtons
 ==============
 */
 void CL_CmdButtons( usercmd_t *cmd ) {
 	int i;
+	int pressed = 0, wpressed = 0;
 
 	//
 	// figure button bits
@@ -606,6 +630,9 @@ void CL_CmdButtons( usercmd_t *cmd ) {
 		if ( kb[KB_BUTTONS0 + i].active || kb[KB_BUTTONS0 + i].wasPressed ) {
 			cmd->buttons |= 1 << i;
 		}
+		if ( kb[KB_BUTTONS0 + i].wasPressed ) {
+			pressed |= 1 << i;
+		}
 		kb[KB_BUTTONS0 + i].wasPressed = qfalse;
 	}
 
@@ -613,7 +640,36 @@ void CL_CmdButtons( usercmd_t *cmd ) {
 		if ( kb[KB_WBUTTONS0 + i].active || kb[KB_WBUTTONS0 + i].wasPressed ) {
 			cmd->wbuttons |= 1 << i;
 		}
+		if ( kb[KB_WBUTTONS0 + i].wasPressed ) {
+			wpressed |= 1 << i;
+		}
 		kb[KB_WBUTTONS0 + i].wasPressed = qfalse;
+	}
+
+	// A button pressed in a command the server won't move the player for
+	// (pmove_fixed above 125 fps) is pressed in the next one it moves for,
+	// or a press and release between two of those (a mouse wheel sends
+	// both at once) would never reach the move. Only presses carry over:
+	// a button let go before that command is up in it, not held a step
+	// longer. Some game code sees every command: all of ClientThink_real
+	// while spectatorState is SPECTATOR_FOLLOW (which stays after a player
+	// following someone from limbo reinforces), SpectatorThink for
+	// followers, intermission. So no button goes up in a command that
+	// won't move: it keeps the last moving command's buttons and those
+	// pressed since. That code then sees each press once, as one hold,
+	// and its release at most a step later.
+	if ( CL_CmdRuns() ) {
+		cmd->buttons |= cl.carriedButtons;
+		cmd->wbuttons |= cl.carriedWbuttons;
+		cl.carriedButtons = 0;
+		cl.carriedWbuttons = 0;
+		cl.runButtons = cmd->buttons;
+		cl.runWbuttons = cmd->wbuttons;
+	} else {
+		cl.carriedButtons |= pressed;
+		cl.carriedWbuttons |= wpressed;
+		cmd->buttons |= cl.runButtons | cl.carriedButtons;
+		cmd->wbuttons |= cl.runWbuttons | cl.carriedWbuttons;
 	}
 
 	if ( Key_GetCatcher( ) && !cl_bypassMouseInput->integer ) {

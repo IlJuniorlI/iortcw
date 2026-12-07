@@ -149,6 +149,13 @@ typedef struct {
 	usercmd_t cmds[CMD_BACKUP];     // each mesage will send several old cmds
 	int cmdNumber;                  // incremented each frame, because multiple
 									// frames may need to be packed into a single packet
+	// for the commands the server won't move the player for (CL_CmdButtons):
+	// the buttons and wbuttons of the last command it moves for, and those
+	// pressed since, for the next one
+	int runButtons;
+	int runWbuttons;
+	int carriedButtons;
+	int carriedWbuttons;
 
 	outPacket_t outPackets[OUT_PACKET_BACKUP];  // information about each packet we have sent out
 
