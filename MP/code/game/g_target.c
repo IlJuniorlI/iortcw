@@ -332,7 +332,7 @@ void target_laser_think( gentity_t *self ) {
 	VectorCopy( tr.endpos, self->s.origin2 );
 
 	trap_LinkEntity( self );
-	self->nextthink = level.time + FRAMETIME;
+	G_SetPeriodicThink( self, FRAMETIME );
 }
 
 void target_laser_on( gentity_t *self ) {
@@ -824,7 +824,8 @@ wait	= default is 50 the rate at which it will travel up
 }*/
 
 void smoke_think( gentity_t *ent ) {
-	ent->nextthink = level.time + ent->s.constantLight;
+	// counts the smoke's life down one step per "delay" ms
+	ent->nextthink = G_ReferenceThinkTime( ent->s.constantLight );
 
 	if ( !( ent->spawnflags & 4 ) ) {
 		return;
@@ -834,7 +835,7 @@ void smoke_think( gentity_t *ent ) {
 		ent->s.dl_intensity--;
 		if ( !ent->s.dl_intensity ) {
 			ent->think = G_FreeEntity;
-			ent->nextthink = level.time + FRAMETIME;
+			ent->nextthink = G_ReferenceThinkTime( FRAMETIME );
 		}
 	}
 }
@@ -1049,7 +1050,7 @@ void target_rumble_think( gentity_t * ent ) {
 
 		ent->nextthink = 0;
 	} else {
-		ent->nextthink = level.time + 50;
+		G_SetPeriodicThink( ent, 50 );
 	}
 
 }

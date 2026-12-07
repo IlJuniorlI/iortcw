@@ -3134,7 +3134,7 @@ void BatMoveThink( gentity_t *bat ) {
 		G_FreeEntity( bat );
 		return;
 	}
-	bat->nextthink = level.time + 50;
+	G_SetPeriodicThink( bat, 50 );
 }
 
 void BatDie( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int damage, int meansOfDeath ) {

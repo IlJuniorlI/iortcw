@@ -875,6 +875,7 @@ int G_NextIntervalTime( int last, int interval );
 int G_ReferenceFrameTime( void );
 qboolean G_OncePerReferenceFrame( int *lastFrame );
 int G_ReferenceFrameStart( void );
+int G_ReferenceThinkTime( int delay );
 void AddRemap( const char *oldShader, const char *newShader, float timeOffset );
 const char *BuildShaderStateConfig( void );
 void G_SetAngle( gentity_t *ent, vec3_t angle );

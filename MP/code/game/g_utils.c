@@ -852,6 +852,35 @@ int G_ReferenceFrameStart( void ) {
 
 /*
 ================
+G_ReferenceThinkTime
+
+A nextthink delay ms on, kept to the 20 Hz clock: for thinks that
+re-arm with level.time + delay where the delay isn't a multiple of
+50 ms (a map's own interval, a random one). A 20 Hz server ran those on
+the first 50 ms frame at or after it, so the time between them was
+rounded up to whole frames. This counts the delay from the start of the
+current frame of the 20 Hz clock (G_ReferenceFrameStart) and rounds up
+to that clock's frames, so the think runs within a tick of when it ran
+at 20 Hz. At sv_fps 20 and below this is level.time + delay.
+================
+*/
+int G_ReferenceThinkTime( int delay ) {
+	int time, past;
+
+	if ( level.tickMsec >= REFERENCE_FRAMEMSEC ) {
+		return level.time + delay;
+	}
+	// a 20 Hz server ran a think due now or earlier on its next frame
+	if ( delay < 1 ) {
+		delay = 1;
+	}
+	time = G_ReferenceFrameStart() + delay;
+	past = ( time - level.startTime ) % REFERENCE_FRAMEMSEC;
+	return past > 0 ? time + REFERENCE_FRAMEMSEC - past : time;
+}
+
+/*
+================
 G_SetOrigin
 
 Sets the pos trajectory for a fixed position

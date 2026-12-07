@@ -2337,9 +2337,12 @@ void miscGunnerThink( gentity_t *ent ) {
 	vec3_t muzzle;
 	vec3_t forward, up;
 
-	// this think runs every 50 ms at 20 Hz; at other ticks it rounds up to
-	// whole frames, so turn and move by the real interval
-	dt = G_ThinkRunTime( 50 ) - level.time;
+	// one turn and shot per 50 ms think: keep to that schedule, and turn
+	// and move by the time until the next think, which can be a frame
+	// more or less than 50 ms at ticks that don't divide it (below 20 Hz
+	// it is due again before the next frame, and runs then)
+	G_SetPeriodicThink( ent, 50 );
+	dt = G_ThinkRunTime( ent->nextthink > level.time ? ent->nextthink - level.time : 1 ) - level.time;
 
 	// find the entities
 	gun = &g_entities[ent->mg42BaseEnt];
@@ -2462,7 +2465,6 @@ void miscGunnerThink( gentity_t *ent ) {
 	}
 
 	ent->think = miscGunnerThink;
-	ent->nextthink = level.time + 50;
 }
 
 void miscGunnerSpawn( gentity_t *ent ) {

@@ -625,7 +625,7 @@ void props_bench_think( gentity_t *ent ) {
 	ent->s.frame++;
 
 	if ( ent->s.frame < 28 ) {
-		ent->nextthink = level.time + ( FRAMETIME / 2 );
+		G_SetPeriodicThink( ent, FRAMETIME / 2 );
 	} else
 	{
 		ent->clipmask = 0;
@@ -773,7 +773,7 @@ void locker_tall_think( gentity_t *ent ) {
 	} else
 	{
 		ent->s.frame++;
-		ent->nextthink = level.time + ( FRAMETIME / 2 );
+		G_SetPeriodicThink( ent, FRAMETIME / 2 );
 	}
 
 }
@@ -2013,7 +2013,7 @@ void OilParticles_think( gentity_t *ent ) {
 	owner = &g_entities[ent->s.density];
 
 	if ( owner && owner->takedamage && ent->count2 > level.time - 5000 ) {
-		ent->nextthink = ( level.time + FRAMETIME / 2 );
+		G_SetPeriodicThink( ent, FRAMETIME / 2 );
 
 		tent = G_TempEntity( ent->r.currentOrigin, EV_OILPARTICLES );
 		VectorCopy( ent->r.currentOrigin, tent->s.origin );
@@ -2367,7 +2367,7 @@ void crate_animate( gentity_t *ent ) {
 	}
 
 	ent->s.frame++;
-	ent->nextthink = level.time + ( FRAMETIME / 2 );
+	G_SetPeriodicThink( ent, FRAMETIME / 2 );
 }
 
 void crate_die( gentity_t *ent, gentity_t *inflictor, gentity_t *attacker, int damage, int mod ) {
@@ -2486,7 +2486,7 @@ void props_crate32x64_think( gentity_t *ent ) {
 	ent->s.frame++;
 
 	if ( ent->s.frame < 17 ) {
-		ent->nextthink = level.time + ( FRAMETIME / 2 );
+		G_SetPeriodicThink( ent, FRAMETIME / 2 );
 	} else
 	{
 		ent->clipmask = 0;
@@ -2735,7 +2735,7 @@ void props_58x112tablew_think( gentity_t *ent ) {
 	ent->s.frame++;
 
 	if ( ent->s.frame < 16 ) {
-		ent->nextthink = level.time + ( FRAMETIME / 2 );
+		G_SetPeriodicThink( ent, FRAMETIME / 2 );
 	} else
 	{
 
@@ -2817,7 +2817,7 @@ void props_castlebed_animate( gentity_t *ent ) {
 	ent->s.frame++;
 
 	if ( ent->s.frame < 8 ) {
-		ent->nextthink = level.time + ( FRAMETIME / 2 );
+		G_SetPeriodicThink( ent, FRAMETIME / 2 );
 	} else
 	{
 		ent->clipmask = 0;
@@ -2899,9 +2899,9 @@ void props_snowGenerator_think( gentity_t *ent ) {
 	}
 
 	if ( ent->spawnflags & 2 ) {
-		ent->nextthink = level.time + FRAMETIME;
+		G_SetPeriodicThink( ent, FRAMETIME );
 	} else if ( ent->wait < level.time ) {
-		ent->nextthink = level.time + FRAMETIME;
+		G_SetPeriodicThink( ent, FRAMETIME );
 	}
 }
 
@@ -4126,8 +4126,6 @@ void props_flamethrower_think( gentity_t *ent ) {
 	if ( ( ent->timestamp + ent->duration ) > level.time ) {
 		G_AddEvent( ent, EV_FLAMETHROWER_EFFECT, 0 );
 
-		ent->nextthink = level.time + 50;
-
 		{
 			int rval;
 			int rnd;
@@ -4139,8 +4137,9 @@ void props_flamethrower_think( gentity_t *ent ) {
 				rnd = 0;
 			}
 
-			ent->timestamp = level.time + rnd;
-			ent->nextthink = ent->timestamp + 50;
+			// the next puff 50 ms and a random delay on, as at 20 Hz
+			ent->timestamp = G_ReferenceFrameStart() + rnd;
+			ent->nextthink = G_ReferenceThinkTime( rnd + 50 );
 		}
 	}
 
