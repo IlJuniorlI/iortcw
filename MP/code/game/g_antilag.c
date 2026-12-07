@@ -337,10 +337,9 @@ void G_HistoricalTrace( gentity_t* ent, trace_t *results, const vec3_t start, co
 		G_AttachBodyParts( ent ) ;
 
 		trap_Trace( &tr, start, mins, maxs, other->client->ps.origin, passEntityNum, contentmask );
-		res = G_SwitchBodyPartEntity( &g_entities[results->entityNum] );
-		POSITION_READJUST
 
-		if ( tr.entityNum != results->entityNum ) {
+		// the line can meet the player's own head box first
+		if ( G_SwitchBodyPartEntity( &g_entities[tr.entityNum] ) != results->entityNum ) {
 			trap_Trace( results, start, mins, maxs, end, passEntityNum, contentmask );
 			res = G_SwitchBodyPartEntity( &g_entities[results->entityNum] );
 			POSITION_READJUST
