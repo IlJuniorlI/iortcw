@@ -1651,7 +1651,8 @@ NOTE TTimo:
   fullpath gives the full OS path to the dll that will potentially be loaded
 	on win32 it's always in fs_basepath/<fs_game>/
 	on linux it can be in fs_homepath/<fs_game>/ or fs_basepath/<fs_game>/
-  the dll is extracted to fs_homepath (== fs_basepath on win32) if needed
+  the dll is extracted to fullpath itself if needed (FS_FindVM passes
+  fs_homepath/<the pak's game folder>/<dll>)
 
   the return value doesn't tell wether file was extracted or not, it just says wether it's ok to continue
   (i.e. either the right file was extracted successfully, or it was already present)
@@ -1721,18 +1722,36 @@ qboolean FS_CL_ExtractFromPakFile( void *searchpath, const char *fullpath, const
 
 	// write file
 	if ( needToCopy ) {
-		fileHandle_t f;
+		char path[MAX_OSPATH];
+		FILE *f;
+		size_t written;
 
-		Com_DPrintf("FS_ExtractFromPakFile: FS_FOpenFileWrite '%s'\n", filename);
-		f = FS_FOpenFileWrite( filename );
+		// write fullpath itself, the file the caller loads. It is in the
+		// pak's own game folder; FS_FOpenFileWrite( filename ) wrote to the
+		// current one (fs_gamedir), another folder when the pak is in a lower
+		// one (fs_game set, cgame from main's mp_bin.pk3): the extracted file
+		// was never loaded, and whatever stood at fullpath was.
+		Com_DPrintf( "FS_CL_ExtractFromPakFile: writing '%s'\n", fullpath );
+		Q_strncpyz( path, fullpath, sizeof( path ) );
+		if ( FS_CreatePath( path ) ) {
+			FS_FreeFile( srcData );
+			return qfalse;
+		}
+		f = Sys_FOpen( fullpath, "wb" );
 		if ( !f ) {
-			Com_Printf( "Failed to open %s\n", filename );
+			Com_Printf( "Failed to open %s\n", fullpath );
+			FS_FreeFile( srcData );
 			return qfalse;
 		}
 
-		FS_Write( srcData, srcLength, f );
+		written = fwrite( srcData, 1, srcLength, f );
 
-		FS_FCloseFile( f );
+		if ( fclose( f ) != 0 || written != (size_t)srcLength ) {
+			Com_Printf( "Failed to write %s\n", fullpath );
+			remove( fullpath );
+			FS_FreeFile( srcData );
+			return qfalse;
+		}
 
 #ifdef __linux__
 		// show_bug.cgi?id=463
