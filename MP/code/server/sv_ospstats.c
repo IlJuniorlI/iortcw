@@ -30,11 +30,15 @@ float, so they come out the same whatever the FPU or the compiler flags.
 #ifdef _WIN32
 #include <windows.h>
 #include <io.h>
+#include <sys/utime.h>
+#define OS_Touch( path ) _utime( path, NULL )
 #else
 #include <unistd.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/file.h>
+#include <utime.h>
+#define OS_Touch( path ) utime( path, NULL )
 #endif
 
 #define OS_JSON_VERSION		"0.1.3"		// rtcwPro's stats file format: "stats" is a list of players
@@ -45,6 +49,7 @@ float, so they come out the same whatever the FPU or the compiler flags.
 #define OS_MAX_LINKS		10000		// OSP ids remembered with their cl_guid; oldest go first
 #define OS_ID_MARK			"05900590"	// every public OSP id starts with it, and no cl_guid the server logs
 #define OS_MAX_LINE			65536		// a longer log line is not read (no line OSP writes comes near)
+#define OS_DEFAULT_URL		"https://rtcwproapi.donkanator.com/submit"	// rtcwPro's stats site, as ospstats'
 
 // OSP's weapon stat slots (WeaponStats lines). 11 (health packs given) and 18
 // (ammo packs given) are not weapons: they become healthgiven / ammogiven.
@@ -110,6 +115,11 @@ cvar_t *sv_ospStatsGametypes;
 cvar_t *sv_ospStatsMinPlayers;
 cvar_t *sv_ospStatsMinRoundSecs;
 cvar_t *sv_ospStatsKeepSentDays;
+cvar_t *sv_ospStatsUrl;
+cvar_t *sv_ospStatsKeyFile;
+cvar_t *sv_ospStatsSend;
+cvar_t *sv_ospStatsTimeout;
+cvar_t *sv_ospStatsRetryMinutes;
 
 /*
 =============================================================================
@@ -1228,6 +1238,11 @@ typedef struct {
 	int numGametypes;
 	int minPlayers;
 	int minRoundSecs;
+	// sending
+	qboolean send;
+	int timeout;
+	int retryMinutes;
+	int keepSentDays;
 } osSettings_t;
 
 typedef struct {
@@ -2936,10 +2951,15 @@ static const char *OS_Path( const char *dir, const char *sub, const char *name )
 ==================
 OS_WriteAtomic
 
-Writes data to path.tmp, flushes it to the disk and puts it in path's place.
+Writes data to path.tmp and puts it in path's place; with sync, flushed to
+the disk first (a stats file). links.json and state.json are written
+without: they are written during play and after each file sent, and the
+server frame must not wait on the disk for them. A crash may then leave one
+damaged, which is moved aside when it is next read (what it held is learnt
+again: links as players connect, waits from the site's answers).
 ==================
 */
-static qboolean OS_WriteAtomic( const char *path, const char *data, int len ) {
+static qboolean OS_WriteAtomic( const char *path, const char *data, int len, qboolean sync ) {
 	char tmp[MAX_OSPATH];
 	FILE *f;
 	qboolean ok;
@@ -2951,14 +2971,16 @@ static qboolean OS_WriteAtomic( const char *path, const char *data, int len ) {
 	}
 	ok = fwrite( data, 1, len, f ) == (size_t)len;
 	ok = fflush( f ) == 0 && ok;
+	if ( sync ) {
 #ifdef _WIN32
-	ok = _commit( _fileno( f ) ) == 0 && ok;
+		ok = _commit( _fileno( f ) ) == 0 && ok;
 #else
-	ok = fsync( fileno( f ) ) == 0 && ok;
+		ok = fsync( fileno( f ) ) == 0 && ok;
 #endif
+	}
 	ok = fclose( f ) == 0 && ok;
 #ifdef _WIN32
-	ok = ok && MoveFileExA( tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH );
+	ok = ok && MoveFileExA( tmp, path, MOVEFILE_REPLACE_EXISTING | ( sync ? MOVEFILE_WRITE_THROUGH : 0 ) );
 #else
 	ok = ok && rename( tmp, path ) == 0;
 #endif
@@ -3004,7 +3026,7 @@ static qboolean OS_Deliver( osTracker_t *tr, const osRound_t *r, const osBuilt_t
 	}
 	outbox = OS_Path( tr->dir, "outbox", NULL );
 	path = OS_Path( tr->dir, "outbox", b->name );
-	if ( !OS_MakeDirs( outbox ) || !OS_WriteAtomic( path, b->doc.s, b->doc.len ) ) {
+	if ( !OS_MakeDirs( outbox ) || !OS_WriteAtomic( path, b->doc.s, b->doc.len, qtrue ) ) {
 		OS_Say( tr, "%s: could not be saved as %s (%s); not sent", b->desc, path, strerror( errno ) );
 		return qfalse;
 	}
@@ -3377,6 +3399,21 @@ static qboolean OJ_Parse( const char *text, int len, ojValue_t *out ) {
 	return qtrue;
 }
 
+// an object's member: the last of that name, as in a Python dict
+static const ojValue_t *OJ_Get( const ojValue_t *obj, const char *key ) {
+	int i;
+
+	if ( obj->type != OJ_OBJ ) {
+		return NULL;
+	}
+	for ( i = obj->num - 1; i >= 0; i-- ) {
+		if ( !strcmp( obj->keys[i], key ) ) {
+			return &obj->items[i];
+		}
+	}
+	return NULL;
+}
+
 /*
 =============================================================================
 
@@ -3701,7 +3738,7 @@ static void OS_SaveLinks( osTracker_t *tr ) {
 		OB_Str( &b, "\"" );
 	}
 	OB_Str( &b, "}" );
-	if ( OS_WriteAtomic( path, b.s, b.len ) ) {
+	if ( OS_WriteAtomic( path, b.s, b.len, qfalse ) ) {
 		tr->linksChanged = qfalse;
 	} else {
 		Com_Printf( S_COLOR_YELLOW "ospstats: cannot write %s (%s)\n", path, strerror( errno ) );
@@ -3754,8 +3791,15 @@ static fileHandle_t os_logHandle;	// the game's g_log file, 0 none
 static char os_line[OS_MAX_LINE];	// a line the game is writing
 static int os_lineLen;
 static qboolean os_lineTooLong;
-static char os_dir[MAX_OSPATH];		// the data folder, fixed when stats first start
-static char os_dirCvar[MAX_CVAR_VALUE_STRING];	// sv_ospStatsDir then
+// fixed at the first map start (OS_FixPaths)
+static qboolean os_fixed;
+static char os_dir[MAX_OSPATH];					// the data folder
+static char os_url[MAX_CVAR_VALUE_STRING];		// where rounds are sent
+static char os_urlHost[MAX_CVAR_VALUE_STRING];	// its host
+static char os_urlWhy[128];						// what is wrong with it ("" nothing)
+static char os_keyFile[MAX_OSPATH];				// the API key's file
+static char os_fixedCvars[3][MAX_CVAR_VALUE_STRING];	// their cvars then
+static qboolean os_dirMade;
 
 // a whole number from min to max, as ospstats' number()
 static qboolean OS_Number( const cvar_t *cv, int min, int max, int *out ) {
@@ -3821,8 +3865,18 @@ static qboolean OS_ReadSettings( osSettings_t *s ) {
 			s->numGametypes++;
 		}
 	}
+	p = sv_ospStatsSend->string;
+	if ( !Q_stricmp( p, "1" ) || !Q_stricmp( p, "yes" ) || !Q_stricmp( p, "true" ) || !Q_stricmp( p, "on" ) ) {
+		s->send = qtrue;
+	} else if ( Q_stricmp( p, "0" ) && Q_stricmp( p, "no" ) && Q_stricmp( p, "false" ) && Q_stricmp( p, "off" ) ) {
+		Com_Printf( "ospstats: sv_ospStatsSend must be 1 or 0\n" );
+		return qfalse;
+	}
 	return OS_Number( sv_ospStatsMinPlayers, 0, 64, &s->minPlayers )
-		&& OS_Number( sv_ospStatsMinRoundSecs, 0, 86400, &s->minRoundSecs );
+		&& OS_Number( sv_ospStatsMinRoundSecs, 0, 86400, &s->minRoundSecs )
+		&& OS_Number( sv_ospStatsTimeout, 1, 600, &s->timeout )
+		&& OS_Number( sv_ospStatsRetryMinutes, 1, 1440, &s->retryMinutes )
+		&& OS_Number( sv_ospStatsKeepSentDays, 0, 3650, &s->keepSentDays );
 }
 
 /*
@@ -3888,46 +3942,863 @@ static qboolean OS_InGameFolder( const char *path, char *which, int size ) {
 
 /*
 ==================
-OS_DataDir
+OS_CheckUrl
 
-The data folder (made if needed): sv_ospStatsDir, in fs_homepath unless it
-is a full path. Fixed when stats first start: a later change takes effect
-when the server starts again (rcon can't move it to another folder).
+ospstats' check_api_url: an https address with a host (http only to this
+machine: the key is sent with it). host gets the host, why what is wrong.
 ==================
 */
-static const char *OS_DataDir( void ) {
-	const char *d;
-	char game[MAX_OSPATH];
+static qboolean OS_CheckUrl( const char *url, char *host, int hostSize, char *why, int whySize ) {
+	const char *p, *end, *h, *hEnd;
+	qboolean https;
+	int i;
 
-	if ( os_dir[0] ) {
-		if ( sv_ospStatsDir->modified ) {
-			sv_ospStatsDir->modified = qfalse;
-			if ( strcmp( sv_ospStatsDir->string, os_dirCvar ) ) {
-				Com_Printf( "ospstats: a new sv_ospStatsDir takes effect when the server starts again; "
-					"the data folder is %s\n", os_dir );
+	host[0] = why[0] = 0;
+	for ( i = 0; url[i]; i++ ) {
+		if ( (unsigned char)url[i] <= ' ' || (unsigned char)url[i] >= 0x7f ) {
+			Q_strncpyz( why, "is not a valid address", whySize );
+			return qfalse;
+		}
+	}
+	if ( !Q_stricmp( url, "https:" ) || !Q_stricmp( url, "http:" ) ) {
+		// set without quotes: the console reads the rest, from "//", as a comment
+		Q_strncpyz( why, "is cut short at \"//\": put the address in quotes", whySize );
+		return qfalse;
+	}
+	if ( !Q_stricmpn( url, "https://", 8 ) ) {
+		https = qtrue;
+		p = url + 8;
+	} else if ( !Q_stricmpn( url, "http://", 7 ) ) {
+		https = qfalse;
+		p = url + 7;
+	} else {
+		Q_strncpyz( why, "must be an https:// address", whySize );
+		return qfalse;
+	}
+	for ( end = p; *end && *end != '/' && *end != '?' && *end != '#'; end++ ) {
+		if ( *end == '@' ) {
+			Q_strncpyz( why, "must not hold a user name or password", whySize );
+			return qfalse;
+		}
+	}
+	// the host: a name, an IPv4 address or [an IPv6 address]; then :port
+	h = p;
+	if ( *p == '[' ) {
+		for ( hEnd = p; hEnd < end && *hEnd != ']'; hEnd++ ) {
+		}
+		if ( hEnd == end ) {
+			Q_strncpyz( why, "is not a valid address", whySize );
+			return qfalse;
+		}
+		h = p + 1;
+		p = hEnd + 1;
+	} else {
+		for ( hEnd = p; hEnd < end && *hEnd != ':'; hEnd++ ) {
+		}
+		p = hEnd;
+	}
+	if ( p < end ) {
+		int port = 0, digits = 0;
+
+		if ( *p != ':' ) {
+			Q_strncpyz( why, "is not a valid address", whySize );
+			return qfalse;
+		}
+		for ( p++; p < end; p++, digits++ ) {
+			if ( !OS_IsDigit( *p ) || ( port = port * 10 + *p - '0' ) > 65535 ) {
+				Q_strncpyz( why, "is not a valid address", whySize );
+				return qfalse;
 			}
 		}
-		return os_dir;
 	}
-	Q_strncpyz( os_dirCvar, sv_ospStatsDir->string, sizeof( os_dirCvar ) );
-	d = sv_ospStatsDir->string;
-	if ( !d[0] ) {
-		d = "ospstats";
+	if ( hEnd == h ) {
+		Q_strncpyz( why, "must be an https:// address", whySize );
+		return qfalse;
 	}
-	if ( d[0] == '/' || d[0] == '\\' || ( d[0] && d[1] == ':' ) ) {
+	Q_strncpyz( host, h, hEnd - h + 1 < hostSize ? hEnd - h + 1 : hostSize );
+	if ( !https && Q_stricmp( host, "127.0.0.1" ) && Q_stricmp( host, "localhost" ) && Q_stricmp( host, "::1" ) ) {
+		Q_strncpyz( why, "must use https:// (the API key is sent with it)", whySize );
+		return qfalse;
+	}
+	return qtrue;
+}
+
+/*
+==================
+OS_FixPaths
+
+The data folder (sv_ospStatsDir, in fs_homepath unless it is a full path),
+the stats site's address (sv_ospStatsUrl) and the API key's file
+(sv_ospStatsKeyFile, in the data folder unless it is a full path) are
+fixed at the first map start, or at an ospstats command before it; a
+later change takes effect when the server starts again. So rcon can't
+send the key, or another file, to another address.
+==================
+*/
+static qboolean OS_FullPath( const char *p ) {
+	return p[0] == '/' || p[0] == '\\' || ( p[0] && p[1] == ':' );
+}
+
+static void OS_FixPaths( void ) {
+	cvar_t *cvars[3];
+	const char *d, *k;
+	int i;
+
+	cvars[0] = sv_ospStatsDir;
+	cvars[1] = sv_ospStatsUrl;
+	cvars[2] = sv_ospStatsKeyFile;
+	if ( os_fixed ) {
+		for ( i = 0; i < 3; i++ ) {
+			if ( cvars[i]->modified ) {
+				cvars[i]->modified = qfalse;
+				if ( strcmp( cvars[i]->string, os_fixedCvars[i] ) ) {
+					Com_Printf( "ospstats: a new %s takes effect when the server starts again\n", cvars[i]->name );
+				}
+			}
+		}
+		return;
+	}
+	os_fixed = qtrue;
+	for ( i = 0; i < 3; i++ ) {
+		Q_strncpyz( os_fixedCvars[i], cvars[i]->string, sizeof( os_fixedCvars[i] ) );
+		cvars[i]->modified = qfalse;
+	}
+	d = sv_ospStatsDir->string[0] ? sv_ospStatsDir->string : "ospstats";
+	if ( OS_FullPath( d ) ) {
 		Q_strncpyz( os_dir, d, sizeof( os_dir ) );
 	} else {
 		Com_sprintf( os_dir, sizeof( os_dir ), "%s%c%s", Cvar_VariableString( "fs_homepath" ), PATH_SEP, d );
 	}
-	sv_ospStatsDir->modified = qfalse;
+	k = sv_ospStatsKeyFile->string[0] ? sv_ospStatsKeyFile->string : "api_key.txt";
+	if ( OS_FullPath( k ) ) {
+		Q_strncpyz( os_keyFile, k, sizeof( os_keyFile ) );
+	} else {
+		Q_strncpyz( os_keyFile, OS_Path( os_dir, k, NULL ), sizeof( os_keyFile ) );
+	}
+	Q_strncpyz( os_url, sv_ospStatsUrl->string[0] ? sv_ospStatsUrl->string : OS_DEFAULT_URL, sizeof( os_url ) );
+	OS_CheckUrl( os_url, os_urlHost, sizeof( os_urlHost ), os_urlWhy, sizeof( os_urlWhy ) );
+}
+
+// the data folder, made when it is first used
+static const char *OS_DataDir( void ) {
+	char game[MAX_OSPATH];
+
+	OS_FixPaths();
+	if ( os_dirMade ) {
+		return os_dir;
+	}
+	os_dirMade = qtrue;
 	if ( !OS_MakeDirs( os_dir ) ) {
 		Com_Printf( S_COLOR_YELLOW "ospstats: cannot make the data folder %s (%s)\n", os_dir, strerror( errno ) );
 	} else if ( OS_InGameFolder( os_dir, game, sizeof( game ) ) ) {
-		Com_Printf( S_COLOR_YELLOW "ospstats: the data folder %s (it holds the API key file) is inside the game folder %s: "
-			"a web server that hands out that folder, or a copy of it, would hand out the key too. Move it "
-			"(sv_ospStatsDir).\n", os_dir, game );
+		Com_Printf( S_COLOR_YELLOW "ospstats: the data folder %s is inside the game folder %s: a web server that "
+			"hands out that folder, or a copy of it, would hand out what is in it, the API key file too when it "
+			"is kept there. Move it (sv_ospStatsDir).\n", os_dir, game );
 	}
 	return os_dir;
+}
+
+/*
+=============================================================================
+
+SENDING
+
+ospstats' Outbox: the server that holds the data folder's lock sends what
+is in outbox/ to the stats site (sv_ospStatsUrl), a file a second at most,
+with the API key from its file. What the site answers says what becomes of
+the file (moved to sent/, tried again later, or set aside) and when to send
+again; those waits are kept in state.json, as ospstats keeps them.
+
+=============================================================================
+*/
+
+#define OS_STATE_VERSION	1
+#define OS_UNKNOWN_TRIES	3		// answers that aren't the site's before a file is set aside
+#define OS_MAX_KEY			1024	// a longer API key is not one
+
+typedef struct {
+	char *name;
+	int64_t v;
+} osNamed_t;
+
+typedef struct {
+	osNamed_t *items;
+	int num, cap;
+} osNames_t;
+
+static int64_t os_waitUntil;		// nothing is sent before (the site asked to wait, or was down)
+static osNames_t os_nextTry;		// when to try a file again
+static osNames_t os_unknown;		// how often a file got an answer that wasn't the site's
+static osNames_t os_stuck;			// sent, but not moved to sent/: not sent again by this run
+static qboolean os_stateChanged;
+static char *os_posting;			// the file being sent
+static int64_t os_postedAt;
+static char os_postKey[OS_MAX_KEY + 1];	// the key it went with: never printed
+static int os_nextPost;				// Sys_Milliseconds when the outbox is looked at next
+static int os_keyState = 1;			// what the key file held last time (to say when it changes)
+static qboolean os_toldCurl, os_toldUrl, os_toldKeyPlace;
+
+static osNamed_t *OS_NamedFind( osNames_t *l, const char *name ) {
+	int i;
+
+	for ( i = 0; i < l->num; i++ ) {
+		if ( !strcmp( l->items[i].name, name ) ) {
+			return &l->items[i];
+		}
+	}
+	return NULL;
+}
+
+static void OS_NamedSet( osNames_t *l, const char *name, int64_t v ) {
+	osNamed_t *n = OS_NamedFind( l, name );
+
+	if ( !n ) {
+		OS_GROW( l->items, l->num, l->cap );
+		n = &l->items[l->num++];
+		n->name = OS_StrDup( name );
+	}
+	n->v = v;
+}
+
+static void OS_NamedDrop( osNames_t *l, const char *name ) {
+	osNamed_t *n = OS_NamedFind( l, name );
+
+	if ( n ) {
+		free( n->name );
+		*n = l->items[--l->num];
+	}
+}
+
+static void OS_NamedClear( osNames_t *l ) {
+	int i;
+
+	for ( i = 0; i < l->num; i++ ) {
+		free( l->items[i].name );
+	}
+	free( l->items );
+	Com_Memset( l, 0, sizeof( *l ) );
+}
+
+// a file the outbox sends (*.json, as ospstats' pending())
+static qboolean OS_IsJsonName( const char *name ) {
+	int len = strlen( name );
+
+	return len >= 5 && !strcmp( name + len - 5, ".json" );
+}
+
+static int64_t OS_LongestWait( void ) {
+	return 60 * os_live.s.retryMinutes > 3600 ? 60 * os_live.s.retryMinutes : 3600;
+}
+
+// the outbox's files, for the state (forget the waits of files no longer there)
+static qboolean OS_Pending( char **names, int num, const char *name ) {
+	return bsearch( &name, names, num, sizeof( *names ), OS_CompareNames ) != NULL;
+}
+
+/*
+==================
+OS_ReadKey
+
+The API key, from its file, read at each send (a new key needs no
+restart): 1, 0 when there is none (no file, or nothing in it), -1 when it
+holds a space or a character that isn't printable ASCII (ospstats'
+API_KEY_CHARS), or is too long. Whitespace around it, and a UTF-8 BOM, are
+not part of it. The key is never printed.
+==================
+*/
+static int OS_ReadKey( char *key ) {
+	char *text;
+	int len, start, end, i, state = 1;
+
+	key[0] = 0;
+	text = OS_ReadFile( os_keyFile, &len );
+	if ( !text ) {
+		return 0;
+	}
+	start = len >= 3 && !memcmp( text, "\xef\xbb\xbf", 3 ) ? 3 : 0;
+	for ( end = len; end > start && OS_IsSpace( text[end - 1] ); end-- ) {
+	}
+	while ( start < end && OS_IsSpace( text[start] ) ) {
+		start++;
+	}
+	if ( start == end ) {
+		state = 0;
+	} else if ( end - start > OS_MAX_KEY ) {
+		state = -1;
+	}
+	for ( i = start; state == 1 && i < end; i++ ) {
+		if ( text[i] < 0x21 || text[i] > 0x7e ) {
+			state = -1;
+		}
+	}
+	if ( state == 1 ) {
+		Com_Memcpy( key, text + start, end - start );
+		key[end - start] = 0;
+	}
+	Com_Memset( text, 0, len );
+	free( text );
+	return state;
+}
+
+// text with every copy of the key put as ***, as ospstats' redact
+static void OS_Redact( char *text, int size, const char *key ) {
+	int klen = strlen( key );
+	char *p = text;
+
+	while ( klen && ( p = strstr( p, key ) ) != NULL ) {
+		int rest = strlen( p + klen );
+
+		if ( p - text + 3 + rest >= size ) {
+			break;
+		}
+		memmove( p + 3, p + klen, rest + 1 );
+		memcpy( p, "***", 3 );
+		p += 3;
+	}
+}
+
+static char *OS_Base64( const char *data, int len, int *outLen ) {
+	static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+	const unsigned char *p = (const unsigned char *)data;
+	char *out = OS_Alloc( ( len + 2 ) / 3 * 4 + 1 ), *o = out;
+	int i;
+
+	for ( i = 0; i + 2 < len; i += 3 ) {
+		*o++ = t[p[i] >> 2];
+		*o++ = t[( ( p[i] & 3 ) << 4 ) | ( p[i + 1] >> 4 )];
+		*o++ = t[( ( p[i + 1] & 15 ) << 2 ) | ( p[i + 2] >> 6 )];
+		*o++ = t[p[i + 2] & 63];
+	}
+	if ( i < len ) {
+		*o++ = t[p[i] >> 2];
+		if ( i + 1 < len ) {
+			*o++ = t[( ( p[i] & 3 ) << 4 ) | ( p[i + 1] >> 4 )];
+			*o++ = t[( p[i + 1] & 15 ) << 2];
+		} else {
+			*o++ = t[( p[i] & 3 ) << 4];
+			*o++ = '=';
+		}
+		*o++ = '=';
+	}
+	*o = 0;
+	*outLen = o - out;
+	return out;
+}
+
+/*
+==================
+OS_MatchId
+
+A stats file's match id, as ospstats reads it to send the file:
+str(int(json.loads(body.decode('ascii'))['gameinfo']['match_id'])).
+qfalse (why) when it can't be read.
+==================
+*/
+static qboolean OS_MatchId( const char *body, int len, char *out, char *why, int whySize ) {
+	const ojValue_t *gi, *id;
+	ojValue_t doc;
+	int64_t v;
+	int i;
+
+	for ( i = 0; i < len; i++ ) {
+		if ( (unsigned char)body[i] >= 0x80 ) {
+			Q_strncpyz( why, "not ASCII", whySize );
+			return qfalse;
+		}
+	}
+	if ( !OJ_Parse( body, len, &doc ) ) {
+		Q_strncpyz( why, "not JSON", whySize );
+		return qfalse;
+	}
+	gi = OJ_Get( &doc, "gameinfo" );
+	id = gi ? OJ_Get( gi, "match_id" ) : NULL;
+	if ( !id ) {
+		Q_strncpyz( why, "no gameinfo match_id", whySize );
+		OJ_Free( &doc );
+		return qfalse;
+	}
+	if ( id->type == OJ_STR ) {
+		if ( !OS_ToIntN( id->s, id->s + strlen( id->s ), &v ) ) {
+			id = NULL;
+		}
+	} else if ( id->type == OJ_NUM && id->isInt ) {
+		v = id->i;
+	} else if ( id->type == OJ_NUM && id->d > -9e18 && id->d < 9e18 ) {
+		v = (int64_t)id->d;
+	} else if ( id->type == OJ_BOOL ) {
+		v = id->b;
+	} else {
+		id = NULL;
+	}
+	OJ_Free( &doc );
+	if ( !id ) {
+		Q_strncpyz( why, "match_id is not a number", whySize );
+		return qfalse;
+	}
+	OS_I64( v, out );
+	return qtrue;
+}
+
+/*
+==================
+OS_LoadState / OS_SaveState
+
+state.json's waits (wait_until, next_try, unknown), checked as ospstats'
+state_problem checks them, for the files still in the outbox and none
+longer than would be set now (the clock may have been set back). A
+state.json ospstats.py wrote is read the same way (what else it holds is
+its own); a damaged one is moved aside, and the waits start anew.
+==================
+*/
+static qboolean OS_IsTimeValue( const ojValue_t *v ) {
+	return v->type == OJ_NUM && fabs( v->d ) < 1e15;		// (NaN too)
+}
+
+static int64_t OS_TimeOf( const ojValue_t *v ) {
+	return v->isInt ? v->i : (int64_t)v->d;
+}
+
+static void OS_LoadState( void ) {
+	char path[MAX_OSPATH], outbox[MAX_OSPATH];
+	const ojValue_t *ver, *wait, *next, *unknown;
+	const char *problem = NULL;
+	char **names;
+	ojValue_t st;
+	char *text;
+	int len, num, i;
+	int64_t top;
+
+	os_waitUntil = 0;
+	OS_NamedClear( &os_nextTry );
+	OS_NamedClear( &os_unknown );
+	os_stateChanged = qfalse;
+	Q_strncpyz( path, OS_Path( os_live.dir, "state.json", NULL ), sizeof( path ) );
+	text = OS_ReadFile( path, &len );
+	if ( !text ) {
+		if ( OS_FileExists( path ) ) {
+			Com_Printf( S_COLOR_YELLOW "ospstats: cannot read %s (%s); the waits for the stats site start anew\n",
+				path, strerror( errno ) );
+		}
+		return;
+	}
+	if ( !OJ_Parse( text, len, &st ) ) {
+		problem = "not JSON";
+	} else if ( st.type == OJ_NULL ) {
+		free( text );
+		return;		// (read_state can't tell it from no file)
+	} else if ( st.type != OJ_OBJ ) {
+		problem = "not an object";
+	}
+	free( text );
+	if ( !problem ) {
+		ver = OJ_Get( &st, "version" );
+		if ( !ver || !( ( ver->type == OJ_NUM && ver->d == OS_STATE_VERSION ) || ( ver->type == OJ_BOOL && ver->b ) ) ) {
+			Com_Printf( "ospstats: %s is from another version of ospstats: not used\n", path );
+			OJ_Free( &st );
+			return;
+		}
+		next = OJ_Get( &st, "next_try" );
+		wait = OJ_Get( &st, "wait_until" );
+		unknown = OJ_Get( &st, "unknown" );
+		if ( next && next->type != OJ_OBJ ) {
+			problem = "next_try";
+		}
+		for ( i = 0; !problem && next && i < next->num; i++ ) {
+			if ( !OS_IsTimeValue( &next->items[i] ) ) {
+				problem = "next_try";
+			}
+		}
+		if ( !problem && wait && !OS_IsTimeValue( wait ) ) {
+			problem = "wait_until";
+		}
+		if ( !problem && unknown && unknown->type != OJ_OBJ ) {
+			problem = "unknown";
+		}
+		for ( i = 0; !problem && unknown && i < unknown->num; i++ ) {
+			if ( unknown->items[i].type != OJ_NUM || !unknown->items[i].isInt ) {
+				problem = "unknown";
+			}
+		}
+	}
+	if ( problem ) {
+		OJ_Free( &st );
+		OS_SetAsideDamaged( path, va( "%s; the waits for the stats site start anew", problem ) );
+		return;
+	}
+	// ospstats' Outbox.load
+	top = time( NULL ) + OS_LongestWait();
+	if ( wait ) {
+		os_waitUntil = OS_TimeOf( wait ) < top ? OS_TimeOf( wait ) : top;
+	}
+	Q_strncpyz( outbox, OS_Path( os_live.dir, "outbox", NULL ), sizeof( outbox ) );
+	names = OS_ListDir( outbox, &num );
+	for ( i = 0; next && i < next->num; i++ ) {
+		if ( OS_IsJsonName( next->keys[i] ) && OS_Pending( names, num, next->keys[i] ) ) {
+			int64_t t = OS_TimeOf( &next->items[i] );
+
+			OS_NamedSet( &os_nextTry, next->keys[i], t < top ? t : top );
+		}
+	}
+	for ( i = 0; unknown && i < unknown->num; i++ ) {
+		if ( OS_IsJsonName( unknown->keys[i] ) && OS_Pending( names, num, unknown->keys[i] ) ) {
+			OS_NamedSet( &os_unknown, unknown->keys[i], unknown->items[i].i );
+		}
+	}
+	OS_FreeNames( names, num );
+	OJ_Free( &st );
+}
+
+// a name state.json can keep (one ospstats or this server reads back the same)
+static qboolean OS_PlainName( const char *name ) {
+	for ( ; *name; name++ ) {
+		if ( (unsigned char)*name < 0x20 || (unsigned char)*name >= 0x7f || *name == '"' || *name == '\\' ) {
+			return qfalse;
+		}
+	}
+	return qtrue;
+}
+
+static void OS_SaveNames( osBuf_t *b, const osNames_t *l, char **names, int num ) {
+	qboolean first = qtrue;
+	int i;
+
+	OB_Str( b, "{" );
+	for ( i = 0; i < l->num; i++ ) {
+		if ( OS_PlainName( l->items[i].name ) && OS_Pending( names, num, l->items[i].name ) ) {
+			OB_Str( b, first ? "\"" : ", \"" );
+			OB_Str( b, l->items[i].name );
+			OB_Str( b, "\": " );
+			OB_Int( b, l->items[i].v );
+			first = qfalse;
+		}
+	}
+	OB_Str( b, "}" );
+}
+
+static void OS_SaveState( void ) {
+	char outbox[MAX_OSPATH];
+	const char *path;
+	char **names;
+	osBuf_t b;
+	int num;
+
+	Q_strncpyz( outbox, OS_Path( os_live.dir, "outbox", NULL ), sizeof( outbox ) );
+	names = OS_ListDir( outbox, &num );
+	Com_Memset( &b, 0, sizeof( b ) );
+	OB_Str( &b, "{\"version\": " );
+	OB_Int( &b, OS_STATE_VERSION );
+	OB_Str( &b, ", \"wait_until\": " );
+	OB_Int( &b, os_waitUntil );
+	OB_Str( &b, ", \"next_try\": " );
+	OS_SaveNames( &b, &os_nextTry, names, num );
+	OB_Str( &b, ", \"unknown\": " );
+	OS_SaveNames( &b, &os_unknown, names, num );
+	OB_Str( &b, "}" );
+	OS_FreeNames( names, num );
+	path = OS_Path( os_live.dir, "state.json", NULL );
+	if ( OS_WriteAtomic( path, b.s, b.len, qfalse ) ) {
+		os_stateChanged = qfalse;
+	} else {
+		Com_Printf( S_COLOR_YELLOW "ospstats: cannot write %s (%s)\n", path, strerror( errno ) );
+	}
+	OB_Free( &b );
+}
+
+// moves a file that can't be sent out of the way (name + suffix in the outbox)
+static void OS_SetAside( const char *outbox, const char *name, const char *suffix, const char *why ) {
+	char path[MAX_OSPATH], aside[MAX_OSPATH];
+
+	Q_strncpyz( path, OS_Path( outbox, name, NULL ), sizeof( path ) );
+	Com_sprintf( aside, sizeof( aside ), "%s%s", path, suffix );
+	if ( OS_Rename( path, aside ) ) {
+		OS_Say( NULL, "%s: %s; moved aside as %s%s", name, why, name, suffix );
+	} else {
+		OS_NamedSet( &os_stuck, name, 0 );
+		OS_Say( NULL, "%s: %s", name, why );
+	}
+}
+
+/*
+==================
+OS_Answered
+
+What the site's answer to the file just posted means for it (ospstats'
+post() and Outbox.answered), and when to send again.
+==================
+*/
+static void OS_Answered( const ospAnswer_t *a ) {
+	enum { OSR_OK, OSR_BUSY, OSR_DOWN, OSR_FAILED, OSR_UNKNOWN, OSR_REJECTED } result;
+	char outbox[MAX_OSPATH], sent[MAX_OSPATH], text[sizeof( a->text ) + 8], msg[512];
+	char *name = os_posting;
+	int64_t now = time( NULL ), retry = os_live.s.retryMinutes, wait = 0;
+	int i, start, end;
+
+	os_posting = NULL;
+	if ( !a->status ) {
+		char err[sizeof( a->error ) + 8];
+
+		Q_strncpyz( err, a->error, sizeof( err ) );
+		OS_Redact( err, sizeof( err ), os_postKey );
+		Com_sprintf( msg, sizeof( msg ), "could not reach %s (%s)", os_urlHost, err );
+		result = OSR_DOWN;
+	} else {
+		// the answer's first 2000 bytes, whitespace around them taken off, and
+		// no more than 200 of them in what is said
+		for ( start = 0; start < a->textLen && OS_IsSpace( a->text[start] ); start++ ) {
+		}
+		for ( end = a->textLen; end > start && OS_IsSpace( a->text[end - 1] ); end-- ) {
+		}
+		for ( i = start; i < end && a->text[i]; i++ ) {
+		}
+		Q_strncpyz( text, a->text + start, i - start + 1 );
+		OS_Redact( text, sizeof( text ), os_postKey );
+		text[200] = 0;
+		if ( a->status == 429 ) {
+			wait = OS_ToInt( a->retryAfter[0] ? a->retryAfter : NULL, 60 );
+			wait = wait < 30 ? 30 : wait > 3600 ? 3600 : wait;
+			Q_strncpyz( msg, "the stats site asks to send less often (HTTP 429)", sizeof( msg ) );
+			result = OSR_BUSY;
+		} else if ( a->status == 403 ) {
+			Q_strncpyz( msg, "the stats site refused the API key (HTTP 403)", sizeof( msg ) );
+			result = OSR_DOWN;
+		} else if ( a->status == 400 || a->status == 413 || a->status == 422 ) {
+			// about this request: the other files may go
+			Com_sprintf( msg, sizeof( msg ), "the stats site answered HTTP %d: %s", a->status, text );
+			result = OSR_FAILED;
+		} else if ( a->status < 200 || a->status >= 300 ) {
+			// a redirect, a wrong address, a proxy, a server error
+			Com_sprintf( msg, sizeof( msg ), "the stats site answered HTTP %d: %s", a->status, text );
+			result = OSR_DOWN;
+		} else if ( !Q_strncmp( text, "FAILED", 6 ) ) {
+			Com_sprintf( msg, sizeof( msg ), "the stats site could not store the file: %s", text );
+			result = OSR_DOWN;
+		} else if ( !Q_strncmp( text, "UPLOADED intake_dlq/", 20 ) ) {
+			// rtcwPro's API stores a request whose matchid header or body it can't read there
+			Com_sprintf( msg, sizeof( msg ), "the stats site put the file aside as malformed: %s", text );
+			result = OSR_REJECTED;
+		} else if ( Q_strncmp( text, "UPLOADED ", 9 ) ) {
+			// not rtcwPro's API (a proxy's login page, a wrong sv_ospStatsUrl): try again later
+			Com_sprintf( msg, sizeof( msg ), "the stats site gave an answer the server doesn't know: %s", text );
+			result = OSR_UNKNOWN;
+		} else {
+			Q_strncpyz( msg, text, sizeof( msg ) );
+			result = OSR_OK;
+		}
+	}
+	Com_Memset( os_postKey, 0, sizeof( os_postKey ) );
+	os_stateChanged = qtrue;
+	Q_strncpyz( outbox, OS_Path( os_live.dir, "outbox", NULL ), sizeof( outbox ) );
+	Q_strncpyz( sent, OS_Path( os_live.dir, "sent", NULL ), sizeof( sent ) );
+	switch ( result ) {
+	case OSR_OK:
+		OS_NamedDrop( &os_nextTry, name );
+		OS_NamedDrop( &os_unknown, name );
+		OS_MakeDirs( sent );
+		if ( OS_Rename( OS_Path( outbox, name, NULL ), OS_Path( sent, name, NULL ) ) ) {
+			OS_Touch( OS_Path( sent, name, NULL ) );	// sv_ospStatsKeepSentDays counts from now
+			OS_Say( NULL, "sent %s: %s", name, msg );
+		} else {
+			OS_NamedSet( &os_stuck, name, 0 );
+			OS_Say( NULL, "sent %s, but could not move it to %s (%s): move it there, or it is sent again when "
+				"the server starts again", name, sent, strerror( errno ) );
+		}
+		break;
+	case OSR_BUSY:
+		os_waitUntil = now + wait;
+		OS_Say( NULL, "%s not sent: %s; sending again in %d s", name, msg, (int)wait );
+		break;
+	case OSR_REJECTED:
+		OS_NamedDrop( &os_nextTry, name );
+		OS_NamedDrop( &os_unknown, name );
+		OS_SetAside( outbox, name, ".rejected", msg );
+		break;
+	case OSR_FAILED:
+		OS_NamedSet( &os_nextTry, name, os_postedAt + 60 * retry );
+		OS_Say( NULL, "%s not sent: %s; trying it again in %d min", name, msg, (int)retry );
+		break;
+	case OSR_UNKNOWN:
+		{
+			osNamed_t *n = OS_NamedFind( &os_unknown, name );
+			int64_t count = n ? n->v + 1 : 1;
+
+			OS_NamedSet( &os_unknown, name, count );
+			if ( count >= OS_UNKNOWN_TRIES ) {
+				// if the site did store it, sending it on would store it again and again
+				OS_NamedDrop( &os_nextTry, name );
+				OS_NamedDrop( &os_unknown, name );
+				OS_SetAside( outbox, name, ".unknown", va( "%s (%d times)", msg, OS_UNKNOWN_TRIES ) );
+				break;
+			}
+		}
+		// the site, or the way to it, as for OSR_DOWN: the other files would fare no better
+		// fall through
+	case OSR_DOWN:
+		os_waitUntil = now + 60 * retry;
+		OS_Say( NULL, "%s not sent: %s; sending again in %d min", name, msg, (int)retry );
+		break;
+	}
+	free( name );
+	OS_SaveState();
+}
+
+// says what the key file holds, when that changes
+static void OS_SayKey( int state ) {
+	const char *outbox = OS_Path( os_live.dir, "outbox", NULL );
+
+	if ( state == 0 ) {
+		Com_Printf( "ospstats: no API key in %s: rounds are kept in %s and not sent\n", os_keyFile, outbox );
+	} else if ( state < 0 ) {
+		Com_Printf( S_COLOR_YELLOW "ospstats: the API key in %s holds a space or a character that isn't printable "
+			"ASCII, or is longer than %d characters; check it. Rounds are kept in %s and not sent\n",
+			os_keyFile, OS_MAX_KEY, outbox );
+	} else {
+		Com_Printf( "ospstats: API key found in %s; sending\n", os_keyFile );
+	}
+}
+
+/*
+==================
+OS_SendNext
+
+Sends the next file that is due, if sending is on and the key, libcurl
+and the site's address are there (ospstats' send_due, a file at a time).
+==================
+*/
+static void OS_SendNext( void ) {
+	char key[OS_MAX_KEY + 1], outbox[MAX_OSPATH], why[256], matchId[24], game[MAX_OSPATH];
+	char **names, *body, *b64;
+	int num, i, len, b64len, state;
+	int64_t now, top;
+
+	if ( !os_live.s.send ) {
+		return;
+	}
+	Q_strncpyz( outbox, OS_Path( os_live.dir, "outbox", NULL ), sizeof( outbox ) );
+	if ( os_urlWhy[0] ) {
+		if ( !os_toldUrl ) {
+			Com_Printf( S_COLOR_YELLOW "ospstats: sv_ospStatsUrl %s; rounds are kept in %s and not sent (a new "
+				"address takes effect when the server starts again)\n", os_urlWhy, outbox );
+			os_toldUrl = qtrue;
+		}
+		return;
+	}
+	state = OS_ReadKey( key );
+	if ( state != os_keyState ) {
+		OS_SayKey( state );
+		os_keyState = state;
+	}
+	if ( state != 1 ) {
+		return;
+	}
+	if ( !os_toldKeyPlace ) {
+		os_toldKeyPlace = qtrue;
+		if ( OS_InGameFolder( os_keyFile, game, sizeof( game ) ) ) {
+			Com_Printf( S_COLOR_YELLOW "ospstats: the API key file %s is inside the game folder %s: a web server "
+				"that hands out that folder, or a copy of it, would hand out the key too. Move it "
+				"(sv_ospStatsKeyFile, sv_ospStatsDir).\n", os_keyFile, game );
+		}
+	}
+	if ( !SV_OspCurlLoad() ) {
+		if ( !os_toldCurl ) {
+			Com_Printf( S_COLOR_YELLOW "ospstats: %s; rounds are kept in %s and not sent\n", SV_OspCurlWhy(), outbox );
+			os_toldCurl = qtrue;
+		}
+		Com_Memset( key, 0, sizeof( key ) );
+		return;
+	}
+	now = time( NULL );
+	top = now + OS_LongestWait();
+	if ( os_waitUntil > top ) {
+		os_waitUntil = top;
+		os_stateChanged = qtrue;
+	}
+	if ( os_waitUntil > now ) {
+		Com_Memset( key, 0, sizeof( key ) );
+		return;
+	}
+	names = OS_ListDir( outbox, &num );
+	for ( i = 0; i < num; i++ ) {
+		const char *name = names[i];
+		osNamed_t *next;
+
+		if ( !OS_IsJsonName( name ) || OS_NamedFind( &os_stuck, name ) ) {
+			continue;
+		}
+		next = OS_NamedFind( &os_nextTry, name );
+		if ( next && next->v > top ) {
+			next->v = top;
+			os_stateChanged = qtrue;
+		}
+		if ( next && next->v > now ) {
+			continue;
+		}
+		body = OS_ReadFile( OS_Path( outbox, name, NULL ), &len );
+		if ( !body ) {
+			OS_SetAside( outbox, name, ".bad", va( "unreadable (%s)", strerror( errno ) ) );
+			continue;
+		}
+		if ( !OS_MatchId( body, len, matchId, why, sizeof( why ) ) ) {
+			free( body );
+			OS_SetAside( outbox, name, ".bad", va( "unreadable (%s)", why ) );
+			continue;
+		}
+		b64 = OS_Base64( body, len, &b64len );
+		free( body );
+		if ( !SV_OspCurlStart( os_url, matchId, key, b64, b64len, os_live.s.timeout, why, sizeof( why ) ) ) {
+			free( b64 );
+			os_waitUntil = now + 60 * os_live.s.retryMinutes;
+			os_stateChanged = qtrue;
+			OS_Say( NULL, "%s not sent: %s; sending again in %d min", name, why, os_live.s.retryMinutes );
+			break;
+		}
+		free( b64 );
+		os_posting = OS_StrDup( name );
+		os_postedAt = now;
+		Q_strncpyz( os_postKey, key, sizeof( os_postKey ) );
+		break;
+	}
+	OS_FreeNames( names, num );
+	Com_Memset( key, 0, sizeof( key ) );
+	if ( os_stateChanged ) {
+		OS_SaveState();
+	}
+}
+
+// every frame, by the server that holds the lock: a file a second at most
+static void OS_SendFrame( void ) {
+	int ms = Sys_Milliseconds();
+	ospAnswer_t a;
+
+	if ( os_posting ) {
+		if ( SV_OspCurlPoll( &a ) ) {
+			OS_Answered( &a );
+			os_nextPost = ms + 1000;
+		}
+		return;
+	}
+	if ( (int)( (unsigned)ms - (unsigned)os_nextPost ) < 0 ) {
+		return;
+	}
+	os_nextPost = ms + 1000;
+	OS_SendNext();
+}
+
+// the sending stops (the lock goes): a file being sent stays in the outbox
+static void OS_StopSending( void ) {
+	if ( os_posting ) {
+		SV_OspCurlStop();
+		free( os_posting );
+		os_posting = NULL;
+		Com_Memset( os_postKey, 0, sizeof( os_postKey ) );
+	}
+	if ( os_owner && os_stateChanged ) {
+		OS_SaveState();
+	}
+	OS_NamedClear( &os_nextTry );
+	OS_NamedClear( &os_unknown );
+	OS_NamedClear( &os_stuck );
+	os_waitUntil = 0;
+	os_stateChanged = qfalse;
 }
 
 static qboolean os_toldShared;	// said that another server holds the data folder's lock
@@ -3973,7 +4844,14 @@ static qboolean OS_Own( void ) {
 	if ( os_live.linksChanged ) {
 		OS_SaveLinks( &os_live );
 	}
+	OS_LoadState();
 	os_nextClean = 0;
+	if ( os_live.s.send ) {
+		Com_Printf( "ospstats: rounds are saved in %s and sent to %s\n", OS_Path( os_live.dir, "outbox", NULL ), os_url );
+	} else {
+		Com_Printf( "ospstats: rounds are saved in %s (sv_ospStatsSend 0: not sent)\n",
+			OS_Path( os_live.dir, "outbox", NULL ) );
+	}
 	return qtrue;
 }
 
@@ -3981,8 +4859,8 @@ static qboolean OS_Own( void ) {
 ==================
 SV_OspStatsFrame
 
-Every server frame: the upkeep of the data folder, by the server that
-holds its lock.
+Every server frame: sending, and the upkeep of the data folder, by the
+server that holds its lock.
 ==================
 */
 void SV_OspStatsFrame( void ) {
@@ -3994,18 +4872,16 @@ void SV_OspStatsFrame( void ) {
 	now = time( NULL );
 	// once an hour (and when the clock was set back)
 	if ( now >= os_nextClean || os_nextClean - now > 3600 ) {
-		int days;
-
 		os_nextClean = now + 3600;
-		if ( OS_Number( sv_ospStatsKeepSentDays, 0, 3650, &days ) ) {
-			OS_CleanSent( os_live.dir, days );
-		}
+		OS_CleanSent( os_live.dir, os_live.s.keepSentDays );
 	}
+	OS_SendFrame();
 }
 
 // stats stop (off, or a setting is wrong): what the server knows of the
 // players and rounds goes, and so does the data folder's lock
 static void OS_StopLive( void ) {
+	OS_StopSending();
 	if ( os_liveOn ) {
 		OS_FreeTracker( &os_live );
 		os_liveOn = qfalse;
@@ -4050,9 +4926,9 @@ void SV_OspStatsGameOpen( const char *qpath, fileHandle_t f, fsMode_t mode ) {
 			OS_LoadLinks( &os_live, os_live.dir, qfalse );
 		}
 	} else {
+		os_live.s = s;
 		OS_Own();		// another server may have left the folder
 	}
-	os_live.s = s;
 	os_logHandle = f;
 }
 
@@ -4111,10 +4987,13 @@ void SV_OspStatsGameClose( fileHandle_t f ) {
 ==================
 SV_OspStatsGameStarted
 
-After the game's init: says when stats are on but there is no log to follow.
+After the game's init: fixes the data folder, the stats site's address and
+the key file at the first map start (OS_FixPaths), and says when stats are
+on but there is no log to follow.
 ==================
 */
 void SV_OspStatsGameStarted( void ) {
+	OS_FixPaths();
 	if ( sv_ospStats->integer && !os_logHandle && !Cvar_VariableString( "g_log" )[0] ) {
 		Com_Printf( S_COLOR_YELLOW "ospstats: sv_ospStats is 1 but g_log is not set: set g_log (OSP's log file) "
 			"for round stats\n" );
@@ -4195,6 +5074,67 @@ static void SV_OspStatsReplay_f( void ) {
 
 /*
 ==================
+SV_OspStatsCheck_f
+
+ospstats_check: the settings (never the API key), the data folder, and
+what waits in the outbox (ospstats' --check; ospstats_replay reads a log).
+==================
+*/
+static void SV_OspStatsCheck_f( void ) {
+	char key[OS_MAX_KEY + 1], outbox[MAX_OSPATH], n[24];
+	osSettings_t s;
+	char **names;
+	int num, i, waiting = 0, aside = 0, keyState, keyLen;
+
+	OS_FixPaths();
+	Com_Printf( "sv_ospStats: %s\n", sv_ospStats->integer ? "1 (rounds are saved)" : "0 (off)" );
+	Com_Printf( "data folder: %s%s\n", os_dir, os_owner ? " (this server sends from it)" :
+		os_liveOn ? " (another server, or an ospstats.py, sends from it)" : "" );
+	Com_Printf( "stats site: %s%s%s\n", os_url, os_urlWhy[0] ? ": it " : "", os_urlWhy );
+	keyState = OS_ReadKey( key );
+	keyLen = strlen( key );
+	Com_Memset( key, 0, sizeof( key ) );
+	Com_Printf( "API key: %s, in %s\n", keyState > 0 ? va( "set, %d characters, hidden", keyLen ) : keyState == 0 ?
+		"not set" : "holds a space or a character that isn't printable ASCII, or is too long", os_keyFile );
+	if ( OS_ReadSettings( &s ) ) {
+		Com_Printf( "send: %s; timeout %d s; retry after %d min; sent files kept %d days%s\n", s.send ? "yes" : "no",
+			s.timeout, s.retryMinutes, s.keepSentDays, s.keepSentDays ? "" : " (0: kept)" );
+		Com_Printf( "server name: %s\n", s.serverName[0] ? s.serverName : "(the game's sv_hostname)" );
+		Com_Printf( "server address: %s\n", s.serverIp[0] ? s.serverIp : "(not set)" );
+		Com_Printf( "server country: %s\n", s.country[0] ? s.country : "(not set)" );
+		Com_Printf( "game types:" );
+		for ( i = 0; i < s.numGametypes; i++ ) {
+			Com_Printf( "%s%s", i ? "," : " ", OS_I64( s.gametypes[i], n ) );
+		}
+		Com_Printf( "\nrounds saved with at least %d players, of at least %d s\n", s.minPlayers, s.minRoundSecs );
+	}
+	Com_Printf( "libcurl: %s\n", SV_OspCurlVersion()[0] ? SV_OspCurlVersion() : SV_OspCurlWhy()[0] ?
+		SV_OspCurlWhy() : "not loaded yet (it is when a round is first sent)" );
+	Q_strncpyz( outbox, OS_Path( os_dir, "outbox", NULL ), sizeof( outbox ) );
+	names = OS_ListDir( outbox, &num );
+	for ( i = 0; i < num; i++ ) {
+		int len = strlen( names[i] );
+
+		if ( OS_IsJsonName( names[i] ) ) {
+			waiting++;
+		} else if ( ( len > 9 && !strcmp( names[i] + len - 9, ".rejected" ) ) || ( len > 4 && !strcmp( names[i] + len - 4, ".bad" ) )
+			|| ( len > 8 && !strcmp( names[i] + len - 8, ".unknown" ) ) ) {
+			aside++;
+		}
+	}
+	OS_FreeNames( names, num );
+	Com_Printf( "%d file(s) waiting in %s%s\n", waiting, outbox, os_owner && os_waitUntil > time( NULL ) ?
+		va( "; sending again after %s", OS_TimeText( os_waitUntil, "%Y-%m-%d %H:%M:%S" ) ) : "" );
+	if ( os_posting ) {
+		Com_Printf( "sending %s\n", os_posting );
+	}
+	if ( aside ) {
+		Com_Printf( "%d file(s) set aside in %s (.rejected, .bad, .unknown: see the README)\n", aside, outbox );
+	}
+}
+
+/*
+==================
 SV_InitOspStats
 ==================
 */
@@ -4208,6 +5148,12 @@ void SV_InitOspStats( void ) {
 	sv_ospStatsMinPlayers = Cvar_Get( "sv_ospStatsMinPlayers", "6", 0 );
 	sv_ospStatsMinRoundSecs = Cvar_Get( "sv_ospStatsMinRoundSecs", "60", 0 );
 	sv_ospStatsKeepSentDays = Cvar_Get( "sv_ospStatsKeepSentDays", "30", 0 );
+	sv_ospStatsUrl = Cvar_Get( "sv_ospStatsUrl", OS_DEFAULT_URL, 0 );
+	sv_ospStatsKeyFile = Cvar_Get( "sv_ospStatsKeyFile", "api_key.txt", 0 );
+	sv_ospStatsSend = Cvar_Get( "sv_ospStatsSend", "1", 0 );
+	sv_ospStatsTimeout = Cvar_Get( "sv_ospStatsTimeout", "30", 0 );
+	sv_ospStatsRetryMinutes = Cvar_Get( "sv_ospStatsRetryMinutes", "10", 0 );
 
 	Cmd_AddCommand( "ospstats_replay", SV_OspStatsReplay_f );
+	Cmd_AddCommand( "ospstats_check", SV_OspStatsCheck_f );
 }

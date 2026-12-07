@@ -773,6 +773,15 @@ ifdef MINGW
     endif
   endif
 
+  # wolfOSP: the server's stats uploader (sv_ospcurl.c) links the libcurl.a
+  # the client links, in the dedicated server too
+  ifeq ($(ARCH),x86_64)
+    OSPCURL_LIBS = $(LIBSDIR)/win64/libcurl.a -lcrypt32
+  else
+    OSPCURL_LIBS = $(LIBSDIR)/win32/libcurl.a -lcrypt32
+  endif
+  CLIENT_LIBS += $(OSPCURL_LIBS)
+
 
   # libmingw32 must be linked before libSDLmain
   CLIENT_LIBS += -lmingw32
@@ -1810,6 +1819,7 @@ Q3OBJ = \
   $(B)/client/sv_cvarguard.o \
   $(B)/client/sv_client.o \
   $(B)/client/sv_ospstats.o \
+  $(B)/client/sv_ospcurl.o \
   $(B)/client/sv_game.o \
   $(B)/client/sv_init.o \
   $(B)/client/sv_main.o \
@@ -2408,6 +2418,7 @@ Q3DOBJ = \
   $(B)/ded/sv_cvarguard.o \
   $(B)/ded/sv_game.o \
   $(B)/ded/sv_ospstats.o \
+  $(B)/ded/sv_ospcurl.o \
   $(B)/ded/sv_init.o \
   $(B)/ded/sv_main.o \
   $(B)/ded/sv_net_chan.o \
@@ -2534,7 +2545,7 @@ endif
 
 $(B)/$(SERVERBIN)$(FULLBINEXT): $(Q3DOBJ)
 	$(echo_cmd) "LD $@"
-	$(Q)$(CC) $(CFLAGS) $(LDFLAGS) $(NOTSHLIBLDFLAGS) -o $@ $(Q3DOBJ) $(LIBS)
+	$(Q)$(CC) $(CFLAGS) $(LDFLAGS) $(NOTSHLIBLDFLAGS) -o $@ $(Q3DOBJ) $(OSPCURL_LIBS) $(LIBS)
 
 
 
@@ -2875,8 +2886,9 @@ $(B)/ded/%.o: $(SDIR)/%.c
 	$(DO_DED_CC)
 
 # wolfOSP: the round stats files' numbers are worked out as ospstats.py's
-# (Python's floats), so no -ffast-math liberties in that file ("override":
-# release and debug set OPTIMIZE on the sub-make's command line)
+# (Python's floats), and its JSON reader must tell NaN from a number, so no
+# -ffast-math liberties in that file ("override": release and debug set
+# OPTIMIZE on the sub-make's command line)
 $(B)/client/sv_ospstats.o $(B)/ded/sv_ospstats.o : override OPTIMIZE += -fno-fast-math
 
 $(B)/ded/%.o: $(CMDIR)/%.c

@@ -542,6 +542,26 @@ void SV_OspStatsGameStarted( void );
 void SV_OspStatsFrame( void );
 
 //
+// sv_ospcurl.c (wolfOSP: the stats uploader's HTTP requests)
+//
+typedef struct {
+	int status;				// the HTTP status, 0 when there was no answer
+	char error[256];		// why there was none
+	char retryAfter[64];	// the answer's Retry-After header
+	char text[2001];		// the start of its body
+	int textLen;
+} ospAnswer_t;
+
+qboolean SV_OspCurlLoad( void );
+const char *SV_OspCurlWhy( void );
+const char *SV_OspCurlVersion( void );
+qboolean SV_OspCurlBusy( void );
+qboolean SV_OspCurlStart( const char *url, const char *matchId, const char *key, const char *body, int len,
+	int timeout, char *err, int errSize );
+qboolean SV_OspCurlPoll( ospAnswer_t *a );
+void SV_OspCurlStop( void );
+
+//
 // sv_init.c
 //
 void SV_SetConfigstring( int index, const char *val );
