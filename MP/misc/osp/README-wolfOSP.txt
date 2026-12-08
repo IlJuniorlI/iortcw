@@ -12,7 +12,7 @@ lists its servers on the RtCW master server, and needs RtCW 1.41's game
 data. Its version is its own: an OSP release needs no new wolfOSP, and
 the OSP version a package carries keeps its own number and date.
 
-Source: https://github.com/IlJuniorlI/iortcw (branch wolfosp)
+Source: https://github.com/IlJuniorlI/iortcw (branch osp)
 
 
 1. What is in the zip
