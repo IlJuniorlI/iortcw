@@ -72,7 +72,8 @@ After the install has completed you should have a 'Cygwin Terminal' icon on your
 At the command prompt type:
 git clone https://github.com/iortcw/iortcw.git iortcw
 
-This will pull the iortcw trunk source.
+This will pull the iortcw trunk source. For iortcwOSP, clone its own repository instead and use its osp branch (the steps below are the same):
+git clone -b osp https://github.com/IlJuniorlI/iortcw.git iortcw
 
 'cd' into the iortcw folder that was created...
 
