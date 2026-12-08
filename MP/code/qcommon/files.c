@@ -1646,6 +1646,41 @@ static const char *FS_SearchGameName( const searchpath_t *search ) {
 	return search->pack ? search->pack->pakGamename : search->dir->gamedir;
 }
 
+#if !defined( DEDICATED ) && !defined( STANDALONE )
+/*
+=================
+FS_PakOtherSystemDll
+
+iortcwOSP: a dll of the module in a pak's root (name_mp_<arch>.dll,
+name.mp.<arch>.so or .dylib), or NULL: any system's, so it is asked only
+of a pak that holds none for this system.
+=================
+*/
+static const char *FS_PakOtherSystemDll( const pack_t *pack, const char *name ) {
+	char winPrefix[MAX_QPATH], unixPrefix[MAX_QPATH];
+	int i;
+
+	Com_sprintf( winPrefix, sizeof( winPrefix ), "%s_mp_", name );
+	Com_sprintf( unixPrefix, sizeof( unixPrefix ), "%s.mp.", name );
+
+	for ( i = 0; i < pack->numfiles; i++ ) {
+		const char *file = pack->buildBuffer[i].name;
+
+		// (NULL past an entry the zip's directory couldn't give: see
+		// FS_LoadZipFile)
+		if ( !file || strchr( file, '/' ) ) {
+			continue;
+		}
+		if ( ( !Q_stricmpn( file, winPrefix, strlen( winPrefix ) ) && COM_CompareExtension( file, ".dll" ) )
+				|| ( !Q_stricmpn( file, unixPrefix, strlen( unixPrefix ) )
+				&& ( COM_CompareExtension( file, ".so" ) || COM_CompareExtension( file, ".dylib" ) ) ) ) {
+			return file;
+		}
+	}
+	return NULL;
+}
+#endif
+
 /*
 =================
 FS_RefuseUnloadedDll
@@ -1681,7 +1716,8 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 	char dllName[MAX_OSPATH], qvmName[MAX_OSPATH];
 	char *netpath;
 	// iortcwOSP: a cgame turned down only if the rest of its game folder
-	// holds no trusted one (with no pure server, or a qvm), and why
+	// holds no trusted one (with no pure server, or one a pak holds only as
+	// a qvm or for another system), and why
 	searchpath_t *refused = NULL;
 	char refusal[MAX_STRING_CHARS];
 
@@ -1795,20 +1831,35 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 						}
 					}
 				}
-				// A cgame or ui that comes as a qvm only is not run
-				// (FS_UncheckedModuleAllowed), as if it weren't there; but
-				// then, with no other pak of the folder holding a trusted
-				// dll, a cgame isn't taken from another folder either: the
-				// client is turned away, and says why
-				else if (pure && FS_FOpenFileReadDir(qvmName, search, NULL, qfalse, unpure) > 0)
+				// A cgame or ui that a pak holds only as a qvm
+				// (FS_UncheckedModuleAllowed), or only for another system,
+				// is not run, as if it weren't there; but then, with no
+				// other pak of the folder holding a trusted dll, a cgame
+				// isn't taken from another folder either (main's stock one
+				// can't play the mod's game): the client is turned away,
+				// and says why
+				else if (pure)
 				{
-					Com_Printf(S_COLOR_YELLOW "%s in %s is a QVM, which iortcwOSP does not run\n",
-						qvmName, pack->pakFilename);
-					if (!refused && !Q_stricmp(name, "cgame"))
+					const char *other = NULL;
+					char why[MAX_STRING_CHARS];
+
+					if (FS_FOpenFileReadDir(qvmName, search, NULL, qfalse, unpure) > 0)
 					{
-						refused = search;
-						Com_sprintf(refusal, sizeof(refusal), "%s in %s/%s.pk3 is a QVM, which "
-							"iortcwOSP does not run", qvmName, pack->pakGamename, pack->pakBasename);
+						other = qvmName;
+						Q_strncpyz(why, "is a QVM, which iortcwOSP does not run", sizeof(why));
+					}
+					else if ((other = FS_PakOtherSystemDll(pack, name)) != NULL)
+						Com_sprintf(why, sizeof(why), "is for another system, and the pk3 has no %s", dllName);
+
+					if (other)
+					{
+						Com_Printf(S_COLOR_YELLOW "%s in %s %s\n", other, pack->pakFilename, why);
+						if (!refused && !Q_stricmp(name, "cgame"))
+						{
+							refused = search;
+							Com_sprintf(refusal, sizeof(refusal), "%s in %s/%s.pk3 %s", other,
+								pack->pakGamename, pack->pakBasename, why);
+						}
 					}
 				}
 

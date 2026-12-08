@@ -96,11 +96,16 @@ your own pk3 files count: when the first one holding a cgame isn't
 trusted, the game folder's other pk3 files are looked in for one that is.
 
 A cgame or ui built as a QVM (vm/cgame.mp.qvm, vm/ui.mp.qvm) is never run,
-loose or in a pk3. A server whose mod has its cgame in a pk3 only as a QVM
-can't be joined ("vm/cgame.mp.qvm in <folder>/<file>.pk3 is a QVM, which
-iortcwOSP does not run: this server can't be joined"), unless another pk3
-of that game folder holds a trusted cgame. A QVM ui is passed over for the
-next trusted one: for a mod with no other trusted ui, RtCW's own menus.
+loose or in a pk3. A server whose mod has its cgame in a pk3 only as a QVM,
+or only for another system (a Windows dll and no Linux one, say), can't be
+joined, unless another pk3 of that game folder holds a trusted cgame; the
+game says why, for example:
+    "vm/cgame.mp.qvm in <folder>/<file>.pk3 is a QVM, which iortcwOSP does
+    not run: this server can't be joined"
+    "cgame_mp_x86.dll in <folder>/<file>.pk3 is for another system, and the
+    pk3 has no cgame.mp.i386.so: this server can't be joined"
+Such a ui is passed over for the next trusted one: for a mod with no other
+trusted ui, RtCW's own menus.
 
 
 4. Running a server
