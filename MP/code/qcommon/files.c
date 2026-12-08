@@ -716,7 +716,9 @@ fileHandle_t FS_SV_FOpenFileWrite( const char *filename ) {
 		Com_Printf( "FS_SV_FOpenFileWrite: %s\n", ospath );
 	}
 
-//	FS_CheckFilenameIsMutable( ospath, __func__ );
+	// iortcwOSP: on again (iortcw had it off for its dll extraction, which
+	// no longer writes through here): nothing may write a dll, qvm or pk3
+	FS_CheckFilenameIsMutable( ospath, __func__ );
 
 	if( FS_CreatePath( ospath ) ) {
 		return 0;
@@ -950,7 +952,10 @@ fileHandle_t FS_FOpenFileWrite( const char *filename ) {
 		Com_Printf( "FS_FOpenFileWrite: %s\n", ospath );
 	}
 
-//	FS_CheckFilenameIsMutable( ospath, __func__ );
+	// iortcwOSP: on again (iortcw had it off for its dll extraction, which
+	// no longer writes through here): a game module, a qvm say, may not
+	// write a dll, qvm or pk3 that a later start would load
+	FS_CheckFilenameIsMutable( ospath, __func__ );
 
 	if ( FS_CreatePath( ospath ) ) {
 		return 0;
