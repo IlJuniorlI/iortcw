@@ -75,6 +75,14 @@ of the source tells the settings for fast servers: on a server above
 sv_fps 20 set com_maxfps 125 and cl_maxpackets 125 (new installs start
 with snaps 40, cl_maxpackets 125 and rate 90000).
 
+A new install starts fullscreen at the desktop's resolution (r_mode -2,
+r_fullscreen 1); a saved config keeps its own. For another size, set
+r_mode (26 is 1920x1080, 18 is 1280x720), or r_mode -1 with r_customwidth
+and r_customheight; for a window, also r_fullscreen 0 and a size smaller
+than the desktop; then vid_restart. The menu's video settings offer only
+RtCW's own modes, 4:3 from 640x480 to 2048x1536 and 856x480, and its
+quality presets set 640x480 or 800x600.
+
 OSP's client modules (cgame and ui) come in OSP's client pk3, from this
 zip or from a server's downloads. iortcwOSP loads them only when the pk3
 holds a valid iortcwOSP signature for them, or when they are exactly those
