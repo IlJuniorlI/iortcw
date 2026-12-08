@@ -39,7 +39,10 @@ command -v i686-w64-mingw32-strip > /dev/null || die "MinGW's i686-w64-mingw32 t
 VERSION=$(sed -n 's/^IORTCWOSP_VERSION *= *//p' "$MP/iortcwosp-version.mk")
 DATE=$(sed -n 's/^IORTCWOSP_DATE *= *//p' "$MP/iortcwosp-version.mk")
 [ -n "$VERSION" ] && [ -n "$DATE" ] || die "no IORTCWOSP_VERSION or IORTCWOSP_DATE in iortcwosp-version.mk"
-date -d "$DATE" > /dev/null 2>&1 || die "IORTCWOSP_DATE $DATE is not a date"
+# (both go into file names and, quoted by the Makefile, the compiler's command line)
+[[ $VERSION =~ ^[A-Za-z0-9.+-]+$ ]] || die "IORTCWOSP_VERSION $VERSION: letters, digits and . + - only"
+[[ $DATE =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && date -d "$DATE" > /dev/null 2>&1 || \
+	die "IORTCWOSP_DATE $DATE is not a date (YYYY-MM-DD)"
 
 cd "$MP"
 git update-index -q --refresh
