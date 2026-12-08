@@ -1903,6 +1903,9 @@ qboolean FS_CL_ExtractFromPakFile( void *searchpath, const char *fullpath, const
 // no game module comes near this (OSP's are under 2 MB); it stops a bad pak
 // from making the client read a huge file to find its signature is wrong
 #define IORTCWOSP_SIG_MAX_MODULE	( 16 * 1024 * 1024 )
+// a signature file holds a line for each module (two lines for OSP); this is
+// far above that, and stops a bad pak from making the client read a huge one
+#define IORTCWOSP_SIG_MAX_FILE	( 64 * 1024 )
 
 static int FS_HexDigit( char c ) {
 	if ( c >= '0' && c <= '9' ) {
@@ -1994,15 +1997,29 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 	byte sig[64];
 	byte *data, *msg;
 	int dataLength, msgLength, prefixLength, nameLength, i, written;
+	long textLength;
 	qboolean good;
 
 	Com_sprintf( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "%s in %s/%s.pk3 ", filename,
 		search->pack->pakGamename, search->pack->pakBasename );
-	if ( FS_ReadFileDir( IORTCWOSP_SIG_FILE, search, qfalse, (void **)&text ) < 0 ) {
+	textLength = FS_ReadFileDir( IORTCWOSP_SIG_FILE, search, qfalse, NULL );
+	if ( textLength == -1 ) {
 		Com_Printf( "%s in %s: the pak is not known and has no %s, so it is not loaded\n",
 			filename, search->pack->pakFilename, IORTCWOSP_SIG_FILE );
 		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "is not signed for iortcwOSP (the pak has no "
 			IORTCWOSP_SIG_FILE "), so iortcwOSP does not run it" );
+		return qfalse;
+	}
+	if ( textLength < 0 || textLength > IORTCWOSP_SIG_MAX_FILE ) {
+		Com_Printf( S_COLOR_YELLOW "%s in %s: its %s is too large, so it is not loaded\n",
+			filename, search->pack->pakFilename, IORTCWOSP_SIG_FILE );
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "is not signed for iortcwOSP (the pak's "
+			IORTCWOSP_SIG_FILE " is too large), so iortcwOSP does not run it" );
+		return qfalse;
+	}
+	if ( FS_ReadFileDir( IORTCWOSP_SIG_FILE, search, qfalse, (void **)&text ) < 0 ) {
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "cannot be checked (its pak's "
+			IORTCWOSP_SIG_FILE " cannot be read)" );
 		return qfalse;
 	}
 	good = FS_CL_FindModuleSignature( text, filename, name, sizeof( name ), sig );
