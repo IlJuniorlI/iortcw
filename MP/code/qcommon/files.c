@@ -1679,6 +1679,7 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 				netpath = FS_BuildOSPath(fs_homepath->string, pack->pakGamename, dllName);
 #ifndef STANDALONE
 				int index;
+				qboolean known = qfalse;
 				qboolean whitelisted = qfalse;
 			
 				// Check whether this pak's checksum is on the whitelist
@@ -1686,22 +1687,37 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 				{
 					if(pack->checksum == binpak_checksums[index])
 					{
+						known = qtrue;
 						whitelisted = FS_CL_ExtractFromPakFile(search, netpath, dllName, NULL);
 					}
 				}
 
-				// iortcwOSP: or whether the pak holds a signature for the dll
-				// (like the extraction above, only from a pak the server
-				// lists when it is pure)
+				// iortcwOSP: a dll the list didn't give (a pak not on it, or
+				// a known pak's that couldn't be extracted) is looked at only
+				// in a pak the server lists when it is pure, as the extraction
+				// above is (FS_ReadFileDir checks that; FS_FOpenFileReadDir
+				// without a handle doesn't)
 				if (!whitelisted && FS_PakIsPure(pack)
 						&& FS_FOpenFileReadDir(dllName, search, NULL, qfalse, unpure) > 0)
 				{
-					whitelisted = FS_CL_ExtractSignedFromPakFile(search, netpath, dllName);
+					if (known)
+					{
+						// a known pak has no signature to look for
+						Com_sprintf(fs_moduleRefusal, sizeof(fs_moduleRefusal),
+							"%s in %s/%s.pk3 cannot be extracted to %s", dllName,
+							pack->pakGamename, pack->pakBasename, netpath);
+					}
+					else
+					{
+						// a pak on no list may hold a signature for it
+						whitelisted = FS_CL_ExtractSignedFromPakFile(search, netpath, dllName);
+					}
 
-					// and a cgame that isn't trusted is not swapped for
-					// another folder's (main's stock one, which can't play
-					// the server's game): the client is turned away, and
-					// says why. A ui is: the menus must show why.
+					// and a cgame that isn't trusted, or can't be extracted,
+					// is not swapped for another folder's (main's stock one,
+					// which can't play the server's game): the client is
+					// turned away, and says why. A ui is: the menus must
+					// show why.
 					if (!whitelisted && !Q_stricmp(name, "cgame"))
 					{
 						*startSearch = search;
