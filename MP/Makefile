@@ -729,6 +729,13 @@ ifdef MINGW
     LDFLAGS += -mwindows -static -static-libgcc -static-libstdc++
   endif
 
+  # iortcwOSP: a build of the same source gives the same binaries (and
+  # make-release.sh, which builds in a new folder each time, the same zip):
+  # no link time in the exe and dll headers, and no dll load address taken
+  # from a hash of the output path (a dll keeps its relocations, so Windows
+  # loads it anywhere)
+  LDFLAGS += -Wl,--no-insert-timestamp -Wl,--disable-auto-image-base
+
   BINEXT=.exe
 
   ifeq ($(CROSS_COMPILING),0)
