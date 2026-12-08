@@ -2,16 +2,16 @@
 ===========================================================================
 iortcwOSP: OSP round stats for rtcwPro's stats site (sv_ospStats)
 
-A port of ospstats.py 1.0, OSP 0.9.2's stats uploader (fixes/ospstats in
-the OSP 0.9.3 tree), into the server. With sv_ospStats 1 the server follows
-the lines OSP writes to its g_log file as the game writes them, tracks
-rounds and players as ospstats does, and saves an rtcwPro stats file (JSON)
-for every round played to its end: byte for byte the file ospstats.py makes
-of the same log, but for the player ids (every player goes under their OSP
-id here, never their cl_guid, which players who share a CD key share) and
-for a line break inside one write of the game's (read as a space: see
-SV_OspStatsGameWrite). Names and comments follow ospstats.py, so the two
-read side by side.
+A port of ospstats.py 1.0, a stats uploader for OSP that was never released
+(the OSP 0.9.3 tree keeps it only at its tag v0.9.2), into the server. With
+sv_ospStats 1 the server follows the lines OSP writes to its g_log file as
+the game writes them, tracks rounds and players as ospstats does, and saves
+an rtcwPro stats file (JSON) for every round played to its end: byte for
+byte the file ospstats.py makes of the same log, but for the player ids
+(every player goes under their OSP id here, never their cl_guid, which
+players who share a CD key share) and for a line break inside one write of
+the game's (read as a space: see SV_OspStatsGameWrite). Names and comments
+follow ospstats.py, so the two read side by side.
 
 What ospstats.py needs to read a log from outside (offsets, a log cut or
 replaced, starting again in a round) has no place here: the server sees
@@ -4895,7 +4895,7 @@ static qboolean OS_Own( void ) {
 					"and does not send them\n", OS_Path( os_live.dir, "ospstats.lock", NULL ), err,
 					OS_Path( os_live.dir, "outbox", NULL ) );
 			} else {
-				Com_Printf( "ospstats: another server (or an ospstats.py) sends from the data folder %s: this server "
+				Com_Printf( "ospstats: another server sends from the data folder %s: this server "
 					"saves its rounds in its outbox, for that one to send\n", os_live.dir );
 			}
 			os_toldShared = qtrue;
@@ -5147,7 +5147,7 @@ static void SV_OspStatsCheck_f( void ) {
 	OS_FixPaths();
 	Com_Printf( "sv_ospStats: %s\n", sv_ospStats->integer ? "1 (rounds are saved)" : "0 (off)" );
 	Com_Printf( "data folder: %s%s\n", os_dir, os_owner ? " (this server sends from it)" :
-		os_liveOn ? " (another server, or an ospstats.py, sends from it)" : "" );
+		os_liveOn ? " (another server sends from it)" : "" );
 	Com_Printf( "stats site: %s%s%s\n", os_url, os_urlWhy[0] ? ": it " : "", os_urlWhy );
 	keyState = OS_ReadKey( key );
 	keyLen = strlen( key );
