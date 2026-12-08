@@ -1211,6 +1211,9 @@ int SV_FrameMsec(void);
 qboolean SV_GameCommand( void );
 
 int SV_SendQueuedPackets(void);
+// iortcwOSP: game_restart to that game folder is refused (it holds the stats
+// uploader's data folder or API key file); said in the console
+qboolean SV_OspStatsRefusesGame( const char *game );
 
 //
 // UI interface

@@ -245,9 +245,13 @@ readable by the server's user only:
     chmod 600 ~/.iortcwOSP/ospstats/api_key.txt
 
 Don't put the data folder or the key file in a game folder (main, osp or
-another mod's): the server warns when you do. Players can't download them
-from iortcwOSP (4.), but a game folder tends to get copied, shared, or
-handed out by a web server for fast downloads (sv_dlURL).
+another mod's). Players can't download them from iortcwOSP (4.), but the
+console's exec (rcon's too) can read a file there, and a game folder tends
+to get copied, shared, or handed out by a web server for fast downloads
+(sv_dlURL). So the server sends no round with a key file kept in a game
+folder (it says so; move the file and start the server again), warns
+about a data folder in one, and refuses a game_restart into a folder
+that holds either (as "game_restart ospstats" would with the defaults).
 
 5.5 Player ids
 

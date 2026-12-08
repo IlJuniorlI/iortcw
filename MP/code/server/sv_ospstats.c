@@ -3673,63 +3673,141 @@ static qboolean OS_ReadSettings( osSettings_t *s ) {
 
 /*
 ==================
-OS_InGameFolder
+OS_PathForms
 
-Whether path is in a game folder (main, osp, fs_game) under one of the
-folders the game reads: a web server that hands out that folder, or a copy
-of it, would hand out what is in path.
+The two forms of a path that are compared with a folder's (each with
+each): [0] the path resolved (Linux: every link followed; Windows: only
+an 8.3 short name, OSPSTA~1, made long, where the path is there), [1] the
+path as written, made full, with "." and ".." taken out but links kept: a
+file reached through a link inside a game folder is in it, by the second.
+have[] says which could be made. (A link into a game folder made
+elsewhere, on another spelling of the path, can't all be seen: this
+finds the usual ways a file ends up in one.)
 ==================
 */
-static qboolean OS_InGameFolder( const char *path, char *which, int size ) {
-	static const char *bases[] = { "fs_basepath", "fs_homepath", "fs_steampath", "fs_gogpath", "fs_apppath" };
-	const char *games[3];
-	char full[MAX_OSPATH], folder[MAX_OSPATH];
-	int i, j, len;
-
-	games[0] = BASEGAME;
-	games[1] = "osp";
-	games[2] = Cvar_VariableString( "fs_game" );
+static void OS_PathForms( const char *path, char forms[2][MAX_OSPATH], qboolean have[2] ) {
 #ifdef _WIN32
-	if ( !_fullpath( full, path, sizeof( full ) ) ) {
-		return qfalse;
+	DWORD n;
+
+	have[0] = have[1] = _fullpath( forms[1], path, MAX_OSPATH ) != NULL;
+	if ( have[1] ) {
+		n = GetLongPathNameA( forms[1], forms[0], MAX_OSPATH );
+		if ( n == 0 || n >= MAX_OSPATH ) {
+			Q_strncpyz( forms[0], forms[1], MAX_OSPATH );
+		}
 	}
 #else
-	if ( !realpath( path, full ) ) {
+	char in[MAX_OSPATH * 2], *out = forms[1];
+	const char *p, *e;
+	int len = 0;
+
+	have[0] = realpath( path, forms[0] ) != NULL;
+	have[1] = qfalse;
+	if ( path[0] == '/' ) {
+		Q_strncpyz( in, path, sizeof( in ) );
+	} else if ( !getcwd( in, sizeof( in ) ) || strlen( in ) + 1 + strlen( path ) >= sizeof( in ) ) {
+		return;
+	} else {
+		Q_strcat( in, sizeof( in ), "/" );
+		Q_strcat( in, sizeof( in ), path );
+	}
+	for ( p = in; *p; p = e ) {
+		while ( *p == '/' ) {
+			p++;
+		}
+		for ( e = p; *e && *e != '/'; e++ ) {
+		}
+		if ( e - p == 0 || ( e - p == 1 && p[0] == '.' ) ) {
+			continue;
+		}
+		if ( e - p == 2 && p[0] == '.' && p[1] == '.' ) {
+			while ( len > 0 && out[--len] != '/' ) {
+			}
+			continue;
+		}
+		if ( len + 1 + ( e - p ) >= MAX_OSPATH ) {
+			return;
+		}
+		out[len++] = '/';
+		memcpy( out + len, p, e - p );
+		len += e - p;
+	}
+	if ( !len ) {
+		out[len++] = '/';
+	}
+	out[len] = 0;
+	have[1] = qtrue;
+#endif
+}
+
+/*
+==================
+OS_InFolders
+
+Whether path is in one of the game folders games[] under one of the
+folders the game reads (which gets that game folder's path).
+==================
+*/
+static qboolean OS_InFolders( const char *path, const char **games, int numGames, char *which, int size ) {
+	static const char *bases[] = { "fs_basepath", "fs_homepath", "fs_steampath", "fs_gogpath", "fs_apppath" };
+	char forms[2][MAX_OSPATH], folder[MAX_OSPATH], folderForms[2][MAX_OSPATH];
+	qboolean have[2], folderHave[2];
+	int i, j, k, len;
+
+	OS_PathForms( path, forms, have );
+	if ( !have[0] && !have[1] ) {
 		return qfalse;
 	}
-#endif
 	for ( i = 0; i < ARRAY_LEN( bases ); i++ ) {
 		const char *base = Cvar_VariableString( bases[i] );
 
 		if ( !base[0] ) {
 			continue;
 		}
-		for ( j = 0; j < ARRAY_LEN( games ); j++ ) {
-			char real[MAX_OSPATH];
-
+		for ( j = 0; j < numGames; j++ ) {
 			if ( !games[j][0] ) {
 				continue;
 			}
 			Com_sprintf( folder, sizeof( folder ), "%s%c%s", base, PATH_SEP, games[j] );
+			OS_PathForms( folder, folderForms, folderHave );
+			for ( k = 0; k < 4; k++ ) {
+				const char *p = forms[k / 2], *f = folderForms[k % 2];
+
+				if ( !have[k / 2] || !folderHave[k % 2] ) {
+					continue;
+				}
+				len = strlen( f );
 #ifdef _WIN32
-			if ( !_fullpath( real, folder, sizeof( real ) ) ) {
-				continue;
-			}
-			len = strlen( real );
-			if ( !Q_stricmpn( full, real, len ) && ( full[len] == 0 || full[len] == '\\' || full[len] == '/' ) ) {
+				if ( !Q_stricmpn( p, f, len ) && ( p[len] == 0 || p[len] == '\\' || p[len] == '/' ) ) {
 #else
-			if ( !realpath( folder, real ) ) {
-				continue;
-			}
-			len = strlen( real );
-			if ( !strncmp( full, real, len ) && ( full[len] == 0 || full[len] == '/' ) ) {
+				if ( !strncmp( p, f, len ) && ( p[len] == 0 || p[len] == '/' ) ) {
 #endif
-				Q_strncpyz( which, real, size );
-				return qtrue;
+					Q_strncpyz( which, f, size );
+					return qtrue;
+				}
 			}
 		}
 	}
 	return qfalse;
+}
+
+/*
+==================
+OS_InGameFolder
+
+Whether path is in a game folder the game reads now, or osp: the
+console's exec (rcon's too) can read a file there, and a web server that
+hands out that folder, or a copy of it, would hand out what is in path.
+==================
+*/
+static qboolean OS_InGameFolder( const char *path, char *which, int size ) {
+	const char *games[4];
+
+	games[0] = BASEGAME;
+	games[1] = "osp";
+	games[2] = Cvar_VariableString( "fs_basegame" );
+	games[3] = Cvar_VariableString( "fs_game" );
+	return OS_InFolders( path, games, ARRAY_LEN( games ), which, size );
 }
 
 /*
@@ -3831,9 +3909,29 @@ static qboolean OS_FullPath( const char *p ) {
 	return p[0] == '/' || p[0] == '\\' || ( p[0] && p[1] == ':' );
 }
 
+// the data folder and the key's file the cvars name now (by name: a config
+// may run game_restart before the server registers them)
+static void OS_ResolvePaths( char *dir, int dirSize, char *keyFile, int keyFileSize ) {
+	const char *d, *k;
+
+	d = Cvar_VariableString( "sv_ospStatsDir" );
+	d = d[0] ? d : "ospstats";
+	if ( OS_FullPath( d ) ) {
+		Q_strncpyz( dir, d, dirSize );
+	} else {
+		Com_sprintf( dir, dirSize, "%s%c%s", Cvar_VariableString( "fs_homepath" ), PATH_SEP, d );
+	}
+	k = Cvar_VariableString( "sv_ospStatsKeyFile" );
+	k = k[0] ? k : "api_key.txt";
+	if ( OS_FullPath( k ) ) {
+		Q_strncpyz( keyFile, k, keyFileSize );
+	} else {
+		Q_strncpyz( keyFile, OS_Path( dir, k, NULL ), keyFileSize );
+	}
+}
+
 static void OS_FixPaths( void ) {
 	cvar_t *cvars[3];
-	const char *d, *k;
 	int i;
 
 	cvars[0] = sv_ospStatsDir;
@@ -3855,20 +3953,50 @@ static void OS_FixPaths( void ) {
 		Q_strncpyz( os_fixedCvars[i], cvars[i]->string, sizeof( os_fixedCvars[i] ) );
 		cvars[i]->modified = qfalse;
 	}
-	d = sv_ospStatsDir->string[0] ? sv_ospStatsDir->string : "ospstats";
-	if ( OS_FullPath( d ) ) {
-		Q_strncpyz( os_dir, d, sizeof( os_dir ) );
-	} else {
-		Com_sprintf( os_dir, sizeof( os_dir ), "%s%c%s", Cvar_VariableString( "fs_homepath" ), PATH_SEP, d );
-	}
-	k = sv_ospStatsKeyFile->string[0] ? sv_ospStatsKeyFile->string : "api_key.txt";
-	if ( OS_FullPath( k ) ) {
-		Q_strncpyz( os_keyFile, k, sizeof( os_keyFile ) );
-	} else {
-		Q_strncpyz( os_keyFile, OS_Path( os_dir, k, NULL ), sizeof( os_keyFile ) );
-	}
+	OS_ResolvePaths( os_dir, sizeof( os_dir ), os_keyFile, sizeof( os_keyFile ) );
 	Q_strncpyz( os_url, sv_ospStatsUrl->string[0] ? sv_ospStatsUrl->string : OS_DEFAULT_URL, sizeof( os_url ) );
 	OS_CheckUrl( os_url, os_urlHost, sizeof( os_urlHost ), os_urlWhy, sizeof( os_urlWhy ) );
+}
+
+/*
+==================
+SV_OspStatsRefusesGame
+
+Whether game_restart to game is refused, said in the console: when that
+game folder holds the API key file or the data folder, the console's exec
+(rcon's too) could read the key from it.
+==================
+*/
+qboolean SV_OspStatsRefusesGame( const char *game ) {
+	char dir[MAX_OSPATH], keyFile[MAX_OSPATH], which[MAX_OSPATH];
+
+	if ( !game[0] ) {
+		game = BASEGAME;
+	}
+	if ( FS_InvalidGameDir( game ) ) {
+		return qfalse;
+	}
+#ifdef _WIN32
+	// with a ':' the name reaches a folder through a stream name
+	// (osp::$INDEX_ALLOCATION), and which one can't be told
+	if ( strchr( game, ':' ) ) {
+		Com_Printf( "game_restart %s: a game folder's name has no ':': not done\n", game );
+		return qtrue;
+	}
+#endif
+	if ( os_fixed ) {
+		Q_strncpyz( dir, os_dir, sizeof( dir ) );
+		Q_strncpyz( keyFile, os_keyFile, sizeof( keyFile ) );
+	} else {
+		OS_ResolvePaths( dir, sizeof( dir ), keyFile, sizeof( keyFile ) );
+	}
+	if ( OS_InFolders( keyFile, &game, 1, which, sizeof( which ) )
+			|| OS_InFolders( dir, &game, 1, which, sizeof( which ) ) ) {
+		Com_Printf( "game_restart %s: the game folder %s holds the stats uploader's data folder or API key "
+			"file, which the console could then read: not done\n", game, which );
+		return qtrue;
+	}
+	return qfalse;
 }
 
 // the data folder, made when it is first used
@@ -4482,13 +4610,16 @@ static void OS_SendNext( void ) {
 	if ( state != 1 ) {
 		return;
 	}
-	if ( !os_toldKeyPlace ) {
-		os_toldKeyPlace = qtrue;
-		if ( OS_InGameFolder( os_keyFile, game, sizeof( game ) ) ) {
-			Com_Printf( S_COLOR_YELLOW "ospstats: the API key file %s is inside the game folder %s: a web server "
-				"that hands out that folder, or a copy of it, would hand out the key too. Move it "
-				"(sv_ospStatsKeyFile, sv_ospStatsDir).\n", os_keyFile, game );
+	if ( OS_InGameFolder( os_keyFile, game, sizeof( game ) ) ) {
+		if ( !os_toldKeyPlace ) {
+			os_toldKeyPlace = qtrue;
+			Com_Printf( S_COLOR_YELLOW "ospstats: the API key file %s is inside the game folder %s, where the "
+				"console's exec (rcon's too) can read it, and a web server that hands out that folder, or a copy "
+				"of it, would hand it out: the key is not sent from there. Move it (sv_ospStatsKeyFile, "
+				"sv_ospStatsDir) and start the server again; rounds are kept in %s\n", os_keyFile, game, outbox );
 		}
+		Com_Memset( key, 0, sizeof( key ) );
+		return;
 	}
 	if ( !SV_OspCurlLoad() ) {
 		if ( !os_toldCurl ) {
