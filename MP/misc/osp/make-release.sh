@@ -30,7 +30,10 @@ OSPZIP=$(readlink -f "$1") || die "$1: not found"
 [ -f "$OSPZIP" ] || die "$1: not found"
 MP=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=$(mkdir -p "${2:-$MP/build/iortcwosp-release}" && cd "${2:-$MP/build/iortcwosp-release}" && pwd)
-case "$OUT" in *' '*) die "$OUT: the build can't use a path with spaces" ;; esac
+# make takes file names apart at spaces and reads $ # : % = and quotes
+for p in "$MP" "$OUT"; do
+	case "$p" in *[!A-Za-z0-9._/+-]*) die "$p: the build needs a path of letters, digits and . _ / + - only" ;; esac
+done
 for t in make python3 zip unzip git strip; do
 	command -v $t > /dev/null || die "$t is needed"
 done
