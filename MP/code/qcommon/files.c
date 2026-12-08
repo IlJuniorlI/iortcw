@@ -1542,6 +1542,13 @@ Return the searchpath in "startSearch".
 static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char *fullpath, const char *filename );
 #endif
 
+// wolfOSP: why the last module search turned a module down ("" when none)
+static char fs_moduleRefusal[MAX_STRING_CHARS];
+
+const char *FS_ModuleRefusal( void ) {
+	return fs_moduleRefusal;
+}
+
 int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, qboolean unpure, int enableQvm)
 {
 	searchpath_t *search, *lastSearch;
@@ -1560,7 +1567,10 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 
 	lastSearch = *startSearch;
 	if(*startSearch == NULL)
+	{
 		search = fs_searchpaths;
+		fs_moduleRefusal[0] = 0;
+	}
 	else
 		search = lastSearch->next;
         
@@ -1635,6 +1645,16 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 						&& FS_FOpenFileReadDir(dllName, search, NULL, qfalse, unpure) > 0)
 				{
 					whitelisted = FS_CL_ExtractSignedFromPakFile(search, netpath, dllName);
+
+					// and a cgame that isn't trusted is not swapped for
+					// another folder's (main's stock one, which can't play
+					// the server's game): the client is turned away, and
+					// says why. A ui is: the menus must show why.
+					if (!whitelisted && !Q_stricmp(name, "cgame"))
+					{
+						*startSearch = search;
+						return FS_VM_REFUSED;
+					}
 				}
 
 				if (FS_FOpenFileReadDir(dllName, search, NULL, qfalse, unpure) > 0
@@ -1875,9 +1895,13 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 	int dataLength, msgLength, prefixLength, nameLength, i, written;
 	qboolean good;
 
+	Com_sprintf( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "%s in %s/%s.pk3 ", filename,
+		search->pack->pakGamename, search->pack->pakBasename );
 	if ( FS_ReadFileDir( WOLFOSP_SIG_FILE, search, qfalse, (void **)&text ) < 0 ) {
 		Com_Printf( "%s in %s: the pak is not known and has no %s, so it is not loaded\n",
 			filename, search->pack->pakFilename, WOLFOSP_SIG_FILE );
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "is not signed for wolfOSP (the pak has no "
+			WOLFOSP_SIG_FILE "), so wolfOSP does not run it" );
 		return qfalse;
 	}
 	good = FS_CL_FindModuleSignature( text, filename, name, sizeof( name ), sig );
@@ -1885,15 +1909,19 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 	if ( !good ) {
 		Com_Printf( S_COLOR_YELLOW "%s in %s: %s has no signature for it, so it is not loaded\n",
 			filename, search->pack->pakFilename, WOLFOSP_SIG_FILE );
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "is not signed for wolfOSP (the pak's "
+			WOLFOSP_SIG_FILE " has no signature for it), so wolfOSP does not run it" );
 		return qfalse;
 	}
 
 	dataLength = FS_ReadFileDir( filename, search, qfalse, NULL );
 	if ( dataLength < 0 || dataLength > WOLFOSP_SIG_MAX_MODULE ) {
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "cannot be read, or is too large" );
 		return qfalse;
 	}
 	dataLength = FS_ReadFileDir( filename, search, qfalse, (void **)&data );
 	if ( dataLength < 0 ) {
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "cannot be read" );
 		return qfalse;
 	}
 
@@ -1903,6 +1931,7 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 	msg = malloc( msgLength );
 	if ( !msg ) {
 		FS_FreeFile( data );
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "cannot be checked (out of memory)" );
 		return qfalse;
 	}
 	Com_Memcpy( msg, WOLFOSP_SIG_PREFIX, prefixLength );
@@ -1919,13 +1948,20 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 		Com_Printf( S_COLOR_YELLOW "%s in %s: its signature is wrong, so it is not loaded\n",
 			filename, search->pack->pakFilename );
 		FS_FreeFile( data );
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "has a wrong wolfOSP signature (it was "
+			"changed after it was signed), so wolfOSP does not run it" );
 		return qfalse;
 	}
 
 	Com_Printf( "%s in %s is signed for wolfOSP\n", filename, search->pack->pakFilename );
 	written = FS_CL_WriteExtracted( fullpath, data, dataLength );
 	FS_FreeFile( data );
-	return written >= 0 ? qtrue : qfalse;
+	if ( written < 0 ) {
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), va( "cannot be written to %s", fullpath ) );
+		return qfalse;
+	}
+	fs_moduleRefusal[0] = 0;
+	return qtrue;
 }
 #endif
 

@@ -656,6 +656,12 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 			
 			Com_Printf("Failed loading dll, trying next\n");
 		}
+		else if ( retval == FS_VM_REFUSED )
+		{
+			// wolfOSP: found where it is looked for first, and not trusted:
+			// not swapped for one from another place
+			break;
+		}
 		else if ( pureServer && pureVM )
 		{
 			Com_Printf( "Failed to find pure %s VM, trying unpure\n", module );

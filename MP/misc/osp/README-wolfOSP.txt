@@ -73,10 +73,15 @@ OSP's client modules (cgame and ui) come in OSP's client pk3, from this zip
 or from a server's downloads. wolfOSP loads them only when the pk3 holds a
 valid wolfOSP signature for them (or when it is one of the pk3 files
 iortcw already knows), so a pk3 that was changed, or a game module from
-anyone else, is not run. The console then says which, for example:
-    "cgame_mp_x86.dll in osp/....pk3: its signature is wrong, so it is not loaded"
-    "... the pak is not known and has no wolfosp.sig, so it is not loaded"
-and the game can't join that server.
+anyone else, is not run. Joining a server whose cgame isn't trusted then
+fails, and the game says why, for example:
+    "cgame_mp_x86.dll in osp/osp-bin09.pk3 has a wrong wolfOSP signature
+    (it was changed after it was signed), so wolfOSP does not run it: this
+    server can't be joined"
+    "... is not signed for wolfOSP (the pak has no wolfosp.sig), ..."
+The server runs an OSP that isn't OSP's release for wolfOSP: tell its
+admin. (When OSP's ui isn't trusted, the menus are RtCW's own, from main,
+so the message can be shown.)
 
 
 4. Running a server
