@@ -2398,7 +2398,7 @@ static void OS_Build( osTracker_t *tr, const osRound_t *r, osBuilt_t *out ) {
 	const osLastMatch_t *lm = NULL;
 	char ( *ids )[33];		// per player: the id their stats go under, "" none
 	osStats_t *shares;
-	qboolean *hasShare;
+	qboolean *hasShare, *overlapped;
 	const osPlayer_t **latest;
 	const char **sorted;
 	char tl[32], mapname[64];
@@ -2455,21 +2455,21 @@ static void OS_Build( osTracker_t *tr, const osRound_t *r, osBuilt_t *out ) {
 			ids[i][0] = 0;
 		}
 	}
-	for ( i = 0; i < r->numPlayers; i++ ) {
-		qboolean overlap = qfalse;
-
-		if ( !ids[i][0] ) {
+	// (each pair of slots once: a player who reconnects again and again
+	// has a slot for each time, and a round may hold thousands)
+	overlapped = OS_Alloc( ( r->numPlayers + 1 ) * sizeof( *overlapped ) );
+	for ( j = 0; j < r->numPlayers; j++ ) {
+		if ( !ids[j][0] ) {
 			continue;
 		}
-		for ( j = 0; j < r->numPlayers && !overlap; j++ ) {
-			for ( k = j + 1; k < r->numPlayers && !overlap; k++ ) {
-				if ( !strcmp( ids[j], ids[i] ) && !strcmp( ids[k], ids[i] )
-					&& OS_Overlaps( r->players[j].slot, r->players[k].slot ) ) {
-					overlap = qtrue;
-				}
+		for ( k = j + 1; k < r->numPlayers; k++ ) {
+			if ( !strcmp( ids[k], ids[j] ) && OS_Overlaps( r->players[j].slot, r->players[k].slot ) ) {
+				overlapped[j] = overlapped[k] = qtrue;
 			}
 		}
-		if ( overlap ) {
+	}
+	for ( i = 0; i < r->numPlayers; i++ ) {
+		if ( overlapped[i] && ids[i][0] ) {
 			char pid[33];
 
 			Q_strncpyz( pid, ids[i], sizeof( pid ) );
@@ -2480,6 +2480,7 @@ static void OS_Build( osTracker_t *tr, const osRound_t *r, osBuilt_t *out ) {
 			}
 		}
 	}
+	free( overlapped );
 
 	// shares: each player's share of their stats in this round. Players whose
 	// OSP numbers also hold a round not seen (OSP kept them over a restarted
