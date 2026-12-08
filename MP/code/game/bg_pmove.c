@@ -2253,6 +2253,12 @@ void PM_AdjustAimSpreadScale( void ) {
 	}
 
 	cmdTime = (float)( pm->cmd.serverTime - pm->oldcmd.serverTime ) / 1000.0;
+	// a command that takes no time since the previous one has no time to
+	// build the spread up or let it settle over, and the turn rate below
+	// would be 0 / 0
+	if ( cmdTime <= 0 ) {
+		return;
+	}
 
 	wpnScale = 0.0f;
 	switch ( pm->ps->weapon ) {
