@@ -351,7 +351,7 @@ intptr_t SV_GameSystemCalls( intptr_t *args ) {
 		{
 			int len = FS_FOpenFileByMode( VMA( 1 ), VMA( 2 ), args[3] );
 
-			// wolfOSP: round stats follow the game's g_log file
+			// iortcwOSP: round stats follow the game's g_log file
 			if ( VMA( 2 ) ) {
 				SV_OspStatsGameOpen( VMA( 1 ), *(fileHandle_t *)VMA( 2 ), args[3] );
 			}

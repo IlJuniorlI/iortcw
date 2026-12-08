@@ -217,14 +217,14 @@ static const unsigned int binpak_checksums[] = {
 	2849242342u	// Wolftactics (1.0/1.01)
 };
 
-// wolfOSP: a pk3 whose checksum is on no list above still gives its cgame or
-// ui (a .so or .dll at its top level) when it holds wolfosp.sig with a
+// iortcwOSP: a pk3 whose checksum is on no list above still gives its cgame or
+// ui (a .so or .dll at its top level) when it holds iortcwosp.sig with a
 // signature for that file by one of these Ed25519 public keys. OSP's
 // releases are signed this way, so a new one needs no new engine. The
-// private keys are kept outside the source tree; misc/osp/wolfosp-sign.py
+// private keys are kept outside the source tree; misc/osp/iortcwosp-sign.py
 // makes keys and signs pk3s. See FS_CL_ExtractSignedFromPakFile.
-static const byte wolfosp_module_keys[][32] = {
-	// wolfOSP signing key 1, made 2026-12-07
+static const byte iortcwosp_module_keys[][32] = {
+	// iortcwOSP signing key 1, made 2026-12-07
 	{ 0x0b, 0x53, 0xc6, 0x52, 0xb4, 0x7e, 0x96, 0x65, 0xb0, 0xa7, 0xee, 0xeb, 0x09, 0xaf, 0x25, 0x71,
 	  0xff, 0x7c, 0xe2, 0x8b, 0x1b, 0xef, 0x26, 0xc6, 0x10, 0xe0, 0xfe, 0xbb, 0x32, 0xf3, 0xd0, 0x76 }
 };
@@ -1542,7 +1542,7 @@ Return the searchpath in "startSearch".
 static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char *fullpath, const char *filename );
 #endif
 
-// wolfOSP: why the last module search turned a module down ("" when none)
+// iortcwOSP: why the last module search turned a module down ("" when none)
 static char fs_moduleRefusal[MAX_STRING_CHARS];
 
 const char *FS_ModuleRefusal( void ) {
@@ -1638,7 +1638,7 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 					}
 				}
 
-				// wolfOSP: or whether the pak holds a signature for the dll
+				// iortcwOSP: or whether the pak holds a signature for the dll
 				// (like the extraction above, only from a pak the server
 				// lists when it is pure)
 				if (!whitelisted && FS_PakIsPure(pack)
@@ -1795,13 +1795,13 @@ qboolean FS_CL_ExtractFromPakFile( void *searchpath, const char *fullpath, const
 }
 
 #ifndef STANDALONE
-#define WOLFOSP_SIG_FILE	"wolfosp.sig"
-#define WOLFOSP_SIG_HEADER	"wolfOSP signatures 1"
+#define IORTCWOSP_SIG_FILE	"iortcwosp.sig"
+#define IORTCWOSP_SIG_HEADER	"iortcwOSP signatures 1"
 // what is signed: this, a 0 byte, the module's name, a 0 byte, its contents
-#define WOLFOSP_SIG_PREFIX	"wolfOSP module 1"
+#define IORTCWOSP_SIG_PREFIX	"iortcwOSP module 1"
 // no game module comes near this (OSP's are under 2 MB); it stops a bad pak
 // from making the client read a huge file to find its signature is wrong
-#define WOLFOSP_SIG_MAX_MODULE	( 16 * 1024 * 1024 )
+#define IORTCWOSP_SIG_MAX_MODULE	( 16 * 1024 * 1024 )
 
 static int FS_HexDigit( char c ) {
 	if ( c >= '0' && c <= '9' ) {
@@ -1820,7 +1820,7 @@ static int FS_HexDigit( char c ) {
 ==================
 FS_CL_FindModuleSignature
 
-Looks in a wolfosp.sig text for filename's line: "NAME HEX-SIGNATURE" (NAME
+Looks in an iortcwosp.sig text for filename's line: "NAME HEX-SIGNATURE" (NAME
 matched without case). On success puts NAME as written there, which is what
 was signed, in name and the signature in sig.
 ==================
@@ -1831,8 +1831,8 @@ static qboolean FS_CL_FindModuleSignature( const char *text, const char *filenam
 	int len, i, hi, lo;
 
 	// the first line says what the file is
-	len = strlen( WOLFOSP_SIG_HEADER );
-	if ( Q_strncmp( text, WOLFOSP_SIG_HEADER, len )
+	len = strlen( IORTCWOSP_SIG_HEADER );
+	if ( Q_strncmp( text, IORTCWOSP_SIG_HEADER, len )
 			|| ( text[len] != '\n' && text[len] != '\r' ) ) {
 		return qfalse;
 	}
@@ -1881,10 +1881,10 @@ static qboolean FS_CL_FindModuleSignature( const char *text, const char *filenam
 ==================
 FS_CL_ExtractSignedFromPakFile
 
-wolfOSP: FS_CL_ExtractFromPakFile for a pak on no checksum list. Extracts
+iortcwOSP: FS_CL_ExtractFromPakFile for a pak on no checksum list. Extracts
 filename, a cgame or ui dll at the pak's top level, to fullpath only when
-the pak's wolfosp.sig holds a signature for it by one of
-wolfosp_module_keys; the bytes checked are the bytes written.
+the pak's iortcwosp.sig holds a signature for it by one of
+iortcwosp_module_keys; the bytes checked are the bytes written.
 ==================
 */
 static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char *fullpath, const char *filename ) {
@@ -1897,25 +1897,25 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 
 	Com_sprintf( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "%s in %s/%s.pk3 ", filename,
 		search->pack->pakGamename, search->pack->pakBasename );
-	if ( FS_ReadFileDir( WOLFOSP_SIG_FILE, search, qfalse, (void **)&text ) < 0 ) {
+	if ( FS_ReadFileDir( IORTCWOSP_SIG_FILE, search, qfalse, (void **)&text ) < 0 ) {
 		Com_Printf( "%s in %s: the pak is not known and has no %s, so it is not loaded\n",
-			filename, search->pack->pakFilename, WOLFOSP_SIG_FILE );
-		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "is not signed for wolfOSP (the pak has no "
-			WOLFOSP_SIG_FILE "), so wolfOSP does not run it" );
+			filename, search->pack->pakFilename, IORTCWOSP_SIG_FILE );
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "is not signed for iortcwOSP (the pak has no "
+			IORTCWOSP_SIG_FILE "), so iortcwOSP does not run it" );
 		return qfalse;
 	}
 	good = FS_CL_FindModuleSignature( text, filename, name, sizeof( name ), sig );
 	FS_FreeFile( text );
 	if ( !good ) {
 		Com_Printf( S_COLOR_YELLOW "%s in %s: %s has no signature for it, so it is not loaded\n",
-			filename, search->pack->pakFilename, WOLFOSP_SIG_FILE );
-		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "is not signed for wolfOSP (the pak's "
-			WOLFOSP_SIG_FILE " has no signature for it), so wolfOSP does not run it" );
+			filename, search->pack->pakFilename, IORTCWOSP_SIG_FILE );
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "is not signed for iortcwOSP (the pak's "
+			IORTCWOSP_SIG_FILE " has no signature for it), so iortcwOSP does not run it" );
 		return qfalse;
 	}
 
 	dataLength = FS_ReadFileDir( filename, search, qfalse, NULL );
-	if ( dataLength < 0 || dataLength > WOLFOSP_SIG_MAX_MODULE ) {
+	if ( dataLength < 0 || dataLength > IORTCWOSP_SIG_MAX_MODULE ) {
 		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "cannot be read, or is too large" );
 		return qfalse;
 	}
@@ -1925,7 +1925,7 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 		return qfalse;
 	}
 
-	prefixLength = strlen( WOLFOSP_SIG_PREFIX ) + 1;
+	prefixLength = strlen( IORTCWOSP_SIG_PREFIX ) + 1;
 	nameLength = strlen( name ) + 1;
 	msgLength = prefixLength + nameLength + dataLength;
 	msg = malloc( msgLength );
@@ -1934,13 +1934,13 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "cannot be checked (out of memory)" );
 		return qfalse;
 	}
-	Com_Memcpy( msg, WOLFOSP_SIG_PREFIX, prefixLength );
+	Com_Memcpy( msg, IORTCWOSP_SIG_PREFIX, prefixLength );
 	Com_Memcpy( msg + prefixLength, name, nameLength );
 	Com_Memcpy( msg + prefixLength + nameLength, data, dataLength );
 
 	good = qfalse;
-	for ( i = 0; i < ARRAY_LEN( wolfosp_module_keys ) && !good; i++ ) {
-		good = Ed25519_Verify( sig, msg, msgLength, wolfosp_module_keys[i] );
+	for ( i = 0; i < ARRAY_LEN( iortcwosp_module_keys ) && !good; i++ ) {
+		good = Ed25519_Verify( sig, msg, msgLength, iortcwosp_module_keys[i] );
 	}
 	free( msg );
 
@@ -1948,12 +1948,12 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 		Com_Printf( S_COLOR_YELLOW "%s in %s: its signature is wrong, so it is not loaded\n",
 			filename, search->pack->pakFilename );
 		FS_FreeFile( data );
-		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "has a wrong wolfOSP signature (it was "
-			"changed after it was signed), so wolfOSP does not run it" );
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "has a wrong iortcwOSP signature (it was "
+			"changed after it was signed), so iortcwOSP does not run it" );
 		return qfalse;
 	}
 
-	Com_Printf( "%s in %s is signed for wolfOSP\n", filename, search->pack->pakFilename );
+	Com_Printf( "%s in %s is signed for iortcwOSP\n", filename, search->pack->pakFilename );
 	written = FS_CL_WriteExtracted( fullpath, data, dataLength );
 	FS_FreeFile( data );
 	if ( written < 0 ) {
@@ -3804,7 +3804,7 @@ static void FS_Startup( const char *gameName ) {
 		// This is the standard base game. Servers and clients should
 		// use "" and not the standard basegame name because this messes
 		// up pak file negotiation and lots of other stuff
-		// (wolfOSP: "", not fs_game's default, which is a mod's folder)
+		// (iortcwOSP: "", not fs_game's default, which is a mod's folder)
 		Cvar_Set( "fs_game", "" );
 	}
 

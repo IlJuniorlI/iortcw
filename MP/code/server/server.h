@@ -532,7 +532,7 @@ void SV_CvarGuardNetStats( int msec );
 void SV_PlayerViolations_f( client_t *cl );
 
 //
-// sv_ospstats.c (wolfOSP: OSP round stats for rtcwPro's stats site)
+// sv_ospstats.c (iortcwOSP: OSP round stats for rtcwPro's stats site)
 //
 void SV_InitOspStats( void );
 void SV_OspStatsGameOpen( const char *qpath, fileHandle_t f, fsMode_t mode );
@@ -542,7 +542,7 @@ void SV_OspStatsGameStarted( void );
 void SV_OspStatsFrame( void );
 
 //
-// sv_ospcurl.c (wolfOSP: the stats uploader's HTTP requests)
+// sv_ospcurl.c (iortcwOSP: the stats uploader's HTTP requests)
 //
 typedef struct {
 	int status;				// the HTTP status, 0 when there was no answer

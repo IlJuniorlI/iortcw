@@ -1,35 +1,35 @@
 #!/usr/bin/env python3
-"""Sign the native game modules in a mod's client pk3 for wolfOSP.
+"""Sign the native game modules in a mod's client pk3 for iortcwOSP.
 
-The wolfOSP client loads a cgame or ui library from a pk3 only when the pk3's
+The iortcwOSP client loads a cgame or ui library from a pk3 only when the pk3's
 checksum is on its list of known paks (files.c binpak_checksums) or when the
 pk3 holds a valid signature for that library, made with the key whose public
-half the engine has built in (files.c wolfosp_module_keys). This script makes
+half the engine has built in (files.c iortcwosp_module_keys). This script makes
 the key and the signatures.
 
-    wolfosp-sign.py keygen KEYFILE            make a new key (KEYFILE must not exist;
+    iortcwosp-sign.py keygen KEYFILE          make a new key (KEYFILE must not exist;
                                               it is written readable by you only)
-    wolfosp-sign.py pubkey KEYFILE            print the public key, as hex and as the
+    iortcwosp-sign.py pubkey KEYFILE          print the public key, as hex and as the
                                               C initializer for files.c
-    wolfosp-sign.py sign KEYFILE IN.pk3 OUT.pk3
-                                              copy IN.pk3 to OUT.pk3 with wolfosp.sig
+    iortcwosp-sign.py sign KEYFILE IN.pk3 OUT.pk3
+                                              copy IN.pk3 to OUT.pk3 with iortcwosp.sig
                                               added (or replaced): a signature for
                                               every .so and .dll at the top level
-    wolfosp-sign.py verify KEY IN.pk3         check IN.pk3's signatures; KEY is the
+    iortcwosp-sign.py verify KEY IN.pk3       check IN.pk3's signatures; KEY is the
                                               public key in hex or a KEYFILE. Exit
                                               status 0 only when every module is signed
                                               and every signature is right
-    wolfosp-sign.py selftest                  check this script's Ed25519 against the
+    iortcwosp-sign.py selftest                check this script's Ed25519 against the
                                               RFC 8032 test vectors
 
 Keep KEYFILE secret and backed up, outside any repository or game folder:
-anyone who has it can sign code that wolfOSP clients will run, and without it
+anyone who has it can sign code that iortcwOSP clients will run, and without it
 no new module can be signed until the engine is built with another key.
 
 What is signed (Ed25519, RFC 8032), for each module NAME with contents DATA:
-    b"wolfOSP module 1\\0" + NAME + b"\\0" + DATA
-and wolfosp.sig, a text file at the pk3's top level, holds
-    wolfOSP signatures 1
+    b"iortcwOSP module 1\\0" + NAME + b"\\0" + DATA
+and iortcwosp.sig, a text file at the pk3's top level, holds
+    iortcwOSP signatures 1
     NAME HEX-SIGNATURE
     ...
 It needs Python 3.6 or later and nothing else (Ed25519 is written out below,
@@ -40,10 +40,10 @@ import os
 import sys
 import zipfile
 
-SIG_FILE = 'wolfosp.sig'
-SIG_HEADER = 'wolfOSP signatures 1'
-KEY_HEADER = 'wolfOSP signing key 1'
-MESSAGE_PREFIX = b'wolfOSP module 1\0'
+SIG_FILE = 'iortcwosp.sig'
+SIG_HEADER = 'iortcwOSP signatures 1'
+KEY_HEADER = 'iortcwOSP signing key 1'
+MESSAGE_PREFIX = b'iortcwOSP module 1\0'
 
 # ---------------------------------------------------------------- Ed25519
 p = 2 ** 255 - 19
@@ -161,7 +161,7 @@ def verify(public, msg, signature):
 
 # ---------------------------------------------------------------- files
 def die(msg):
-    sys.stderr.write('wolfosp-sign: %s\n' % msg)
+    sys.stderr.write('iortcwosp-sign: %s\n' % msg)
     sys.exit(1)
 
 
@@ -178,7 +178,7 @@ def read_key(path):
         except ValueError:
             pass
     if len(secret) != 32:
-        die('%s is not a wolfOSP signing key' % path)
+        die('%s is not an iortcwOSP signing key' % path)
     return secret
 
 
@@ -260,7 +260,7 @@ def cmd_verify(key, src):
         except KeyError:
             die('%s has no %s' % (src, SIG_FILE))
         if not text or text[0].strip() != SIG_HEADER:
-            die('%s in %s is not a wolfOSP signature file' % (SIG_FILE, src))
+            die('%s in %s is not an iortcwOSP signature file' % (SIG_FILE, src))
         for line in text[1:]:
             f = line.split()
             if len(f) == 2:

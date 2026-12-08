@@ -54,22 +54,22 @@ If you have questions concerning this license or the applicable additional terms
   #define GAMENAME_FOR_MASTER		"foobar"	// must NOT contain whitespace
 // #define LEGACY_PROTOCOL	// You probably don't need this for your standalone game
 #else
-  // wolfOSP: its own name, window title and home folder, so it installs
+  // iortcwOSP: its own name, window title and home folder, so it installs
   // next to a stock RtCW or iortcw without sharing their settings or
   // downloads. It still plays RtCW's data (BASEGAME, the Steam and GOG
   // paths) and stays on the RtCW master server (GAMENAME_FOR_MASTER).
-  #define PRODUCT_NAME			"wolfOSP"
+  #define PRODUCT_NAME			"iortcwOSP"
   #define OLD_PRODUCT_NAME		"Wolf"
   #define BASEGAME			"main"
   #define DEFAULT_FSGAME		"osp"
-  #define CLIENT_WINDOW_TITLE     	"wolfOSP"
-  #define CLIENT_WINDOW_MIN_TITLE 	"wolfOSP"
+  #define CLIENT_WINDOW_TITLE     	"iortcwOSP"
+  #define CLIENT_WINDOW_MIN_TITLE 	"iortcwOSP"
 #ifdef USE_XDG
-  #define HOMEPATH_NAME_UNIX		"wolfOSP"
+  #define HOMEPATH_NAME_UNIX		"iortcwOSP"
 #else
-  #define HOMEPATH_NAME_UNIX		".wolfOSP"
+  #define HOMEPATH_NAME_UNIX		".iortcwOSP"
 #endif
-  #define HOMEPATH_NAME_WIN		"wolfOSP"
+  #define HOMEPATH_NAME_WIN		"iortcwOSP"
   #define HOMEPATH_NAME_MACOSX		HOMEPATH_NAME_WIN
   #define GAMENAME_FOR_MASTER		"wolfmp"
   #define LEGACY_PROTOCOL

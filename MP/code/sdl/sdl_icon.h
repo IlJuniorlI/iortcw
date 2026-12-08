@@ -1,5 +1,5 @@
 /* GIMP RGBA C-Source image dump (sdl_icon.h) */
-/* wolfOSP: iortcw's wolf with OSP's blender (misc/ in the source tree) */
+/* iortcwOSP: iortcw's wolf with OSP's blender (misc/ in the source tree) */
 
 static const struct {
   unsigned int 	 width;

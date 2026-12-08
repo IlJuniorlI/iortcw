@@ -1,6 +1,6 @@
 /*
 ===========================================================================
-Ed25519 signature verification, for wolfOSP's signed game modules (files.c).
+Ed25519 signature verification, for iortcwOSP's signed game modules (files.c).
 
 Everything but Ed25519_Verify at the end is TweetNaCl 20140427
 (https://tweetnacl.cr.yp.to/, public domain, by Daniel J. Bernstein, Wesley

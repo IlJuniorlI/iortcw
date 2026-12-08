@@ -658,7 +658,7 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 		}
 		else if ( retval == FS_VM_REFUSED )
 		{
-			// wolfOSP: found where it is looked for first, and not trusted:
+			// iortcwOSP: found where it is looked for first, and not trusted:
 			// not swapped for one from another place
 			break;
 		}

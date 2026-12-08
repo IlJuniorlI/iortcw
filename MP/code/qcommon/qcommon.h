@@ -150,7 +150,7 @@ NET
 // schedule and clock drift per 50 ms of snapshot time).
 // NETCAP_CVAR_CHECK: a client's engine answers a server's questions about
 // the cvars its sv_cvar rules check ("cvarcheck", "cvarvalues").
-// NETCAP_OSP: wolfOSP, an engine made for OSP: the bits above, and it loads
+// NETCAP_OSP: iortcwOSP, an engine made for OSP: the bits above, and it loads
 // OSP's signed client modules. It names no OSP version: a new OSP release
 // runs on the same engine, and checks the same bit. Should a later OSP need
 // something new from the engine, that gets a bit of its own.
@@ -725,7 +725,7 @@ qboolean FS_FileExists( const char *file );
 qboolean FS_CreatePath (char *OSPath);
 
 int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, qboolean unpure, int enableQvm);
-// wolfOSP: FS_FindVM found the module in a pak that it doesn't trust (a cgame
+// iortcwOSP: FS_FindVM found the module in a pak that it doesn't trust (a cgame
 // whose signature check failed): no other is to be tried; FS_ModuleRefusal
 // says why
 #define FS_VM_REFUSED	-2

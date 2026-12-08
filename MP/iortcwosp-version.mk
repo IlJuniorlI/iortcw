@@ -1,9 +1,9 @@
-# wolfOSP's version and release date. They are set here and nowhere else:
+# iortcwOSP's version and release date. They are set here and nowhere else:
 # change both on every version bump.
 #
 # The build compiles them into the engine: the "version" cvar (in
-# serverinfo), the console and "wolfOSP -v" show
-#   wolfOSP <WOLFOSP_VERSION> <platform> <WOLFOSP_DATE>
+# serverinfo), the console and "iortcwOSP -v" show
+#   iortcwOSP <IORTCWOSP_VERSION> <platform> <IORTCWOSP_DATE>
 # and every binary of a release says the same date, whatever day it was
 # compiled. A build from a git checkout adds the commit to the version
 # (1.0_GIT_<commit>-<commit date>) unless it is made with GIT_REV= (the
@@ -14,11 +14,11 @@
 # gamedate, set by OSP's build): an OSP update needs no change here.
 #
 # A version bump:
-#   1. WOLFOSP_VERSION and WOLFOSP_DATE below (the date: the release day);
+#   1. IORTCWOSP_VERSION and IORTCWOSP_DATE below (the date: the release day);
 #   2. misc/osp/make-release.sh <OSP release zip>, which builds from a clean
 #      checkout without the git suffix and fills the version and date into
-#      README-wolfOSP.txt and the zip names;
-#   3. a tag wolfosp-<version> on the release commit.
+#      README-iortcwOSP.txt and the zip names;
+#   3. a tag iortcwosp-<version> on the release commit.
 # Nothing else holds the version or the date.
-WOLFOSP_VERSION = 1.0
-WOLFOSP_DATE = 2026-12-07
+IORTCWOSP_VERSION = 1.0
+IORTCWOSP_DATE = 2026-12-07

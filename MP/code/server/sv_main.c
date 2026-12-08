@@ -1501,7 +1501,7 @@ void SV_Frame( int msec ) {
 	// send a heartbeat to the master if needed
 	SV_MasterHeartbeat(HEARTBEAT_FOR_MASTER);
 
-	// wolfOSP: the round stats' data folder
+	// iortcwOSP: the round stats' data folder
 	SV_OspStatsFrame();
 }
 
