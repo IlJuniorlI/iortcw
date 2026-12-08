@@ -2024,9 +2024,9 @@ void ClientSpawn( gentity_t *ent, qboolean revived ) {
 		 ent->client->pers.cmd.serverTime >= level.time - 1000 ) {
 		client->ps.commandTime = ent->client->pers.cmd.serverTime - 100;
 	}
-	// Pmove takes the aim spread's time and turn from the command that ran
-	// the last move (pers.oldcmd). For the frame that is this command (the
-	// one it runs) at the frame's start: no turn, and the frame's time.
+	// Pmove takes the aim spread's turn, and the time it took, from the
+	// command that ran the last move (pers.oldcmd). For the frame that is
+	// this command (the one it runs) at the frame's start: no turn.
 	ent->client->pers.oldcmd = ent->client->pers.cmd;
 	ent->client->pers.oldcmd.serverTime = client->ps.commandTime;
 	ClientThink( ent - g_entities );
@@ -2038,10 +2038,6 @@ void ClientSpawn( gentity_t *ent, qboolean revived ) {
 	// back over the spawn).
 	if ( client->ps.commandTime < level.time - 100 ) {
 		client->ps.commandTime = level.time - 100;
-		// and the first move's aim spread counts its time from there, as
-		// the move does: from the frame's end it would take in the turn
-		// the client made in the commands that don't run, over their time
-		ent->client->pers.oldcmd.serverTime = client->ps.commandTime;
 	}
 
 	// run the presend to set anything else

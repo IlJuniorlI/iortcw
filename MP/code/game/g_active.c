@@ -843,7 +843,8 @@ void ClientThink_real( gentity_t *ent ) {
 //		G_Printf("serverTime >>>>>\n" );
 	}
 
-	// for antilag, before pmove_fixed rounds it below
+	// for antilag and the aim spread (pm.unroundedTime), before
+	// pmove_fixed rounds it below
 	client->pers.cmdTime = ucmd->serverTime;
 
 	msec = ucmd->serverTime - client->ps.commandTime;
@@ -1065,6 +1066,7 @@ void ClientThink_real( gentity_t *ent ) {
 
 	pm.pmove_fixed = pmove_fixed.integer | client->pers.pmoveFixed;
 	pm.pmove_msec = pmove_msec.integer;
+	pm.unroundedTime = client->pers.cmdTime;
 
 	pm.noWeapClips = ( g_dmflags.integer & DF_NO_WEAPRELOAD ) > 0;
 	if ( ent->aiCharacter && AICast_NoReload( ent->s.number ) ) {
@@ -1087,13 +1089,15 @@ void ClientThink_real( gentity_t *ent ) {
 
 	oldCommandTime = client->ps.commandTime;
 	Pmove( &pm );
-	// the aim spread takes the next command's time and turn from this one
-	// (pers.oldcmd) only if it moved the player. One not newer than the
-	// last move (with pmove_fixed, one that ends inside or at the end of a
-	// step already run) gets here only for a player in SPECTATOR_FOLLOW,
-	// and Pmove runs no step for it.
+	// the aim spread takes the next command's turn, and the time it took,
+	// from this one (pers.oldcmd) only if it moved the player. One not
+	// newer than the last move (with pmove_fixed, one that ends inside or
+	// at the end of a step already run) gets here only for a player in
+	// SPECTATOR_FOLLOW, and Pmove runs no step for it.
 	if ( client->ps.commandTime != oldCommandTime ) {
 		client->pers.oldcmd = *ucmd;
+		// at the command's own time, before pmove_fixed rounded it up
+		client->pers.oldcmd.serverTime = client->pers.cmdTime;
 	}
 
 	// server cursor hints

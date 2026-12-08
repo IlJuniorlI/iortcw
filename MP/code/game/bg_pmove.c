@@ -2243,6 +2243,7 @@ void PM_AdjustAimSpreadScale( void ) {
 	int i;
 	float increase, decrease;       // (SA) was losing lots of precision on slower weapons (scoped)
 	float viewchange, cmdTime, wpnScale;
+	int moveTime, turnTime;
 
 	// all weapons are very inaccurate in zoomed mode
 	if ( pm->ps->eFlags & EF_ZOOMING ) {
@@ -2252,10 +2253,14 @@ void PM_AdjustAimSpreadScale( void ) {
 		return;
 	}
 
-	cmdTime = (float)( pm->cmd.serverTime - pm->oldcmd.serverTime ) / 1000.0;
-	// a command that takes no time since the previous one has no time to
-	// build the spread up or let it settle over, and the turn rate below
-	// would be 0 / 0
+	// the spread builds up and settles over the time the move runs, from
+	// the player's command time to this command's (Pmove calls this before
+	// it runs the move)
+	moveTime = pm->cmd.serverTime - pm->ps->commandTime;
+	cmdTime = (float)moveTime / 1000.0;
+	// a move that takes no time (for a command not newer than the last
+	// move) has no time to build the spread up or let it settle over, and
+	// the turn rate below would be 0 / 0
 	if ( cmdTime <= 0 ) {
 		return;
 	}
@@ -2336,6 +2341,19 @@ void PM_AdjustAimSpreadScale( void ) {
 			// 0..65535, so take the difference the short way round
 			for ( i = 0; i < 2; i++ )
 				viewchange += fabs( SHORT2ANGLE( (short)( pm->cmd.angles[i] - pm->oldcmd.angles[i] ) ) );
+
+			// at the rate the view turned from oldcmd to this command over
+			// the time between the two as the client made them, before
+			// pmove_fixed rounds them up to the step: the commands that run
+			// moves are unevenly spaced (6 or 9 ms apart at 333 fps with
+			// 8 ms steps), which their rounded times don't show
+			turnTime = ( pm->unroundedTime ? pm->unroundedTime : pm->cmd.serverTime ) - pm->oldcmd.serverTime;
+			if ( turnTime > 0 ) {
+				viewchange *= (float)moveTime / turnTime;
+			} else {
+				// no time between them to read a rate over
+				viewchange = 0;
+			}
 		}
 
 		viewchange = (float)viewchange / cmdTime;   // convert into this movement for a second
