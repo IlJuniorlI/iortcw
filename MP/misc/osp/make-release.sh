@@ -13,7 +13,8 @@
 #
 # It builds Linux i386 (make) and win32 (cross-make-mingw.sh, so MinGW's
 # i686-w64-mingw32 tools must be on the PATH) in OUT-DIR, from scratch and
-# without the git suffix on the version, and refuses to:
+# without the git suffix on the version, ships iortcwOSP's binaries stripped
+# (as "make copyfiles" installs them), and refuses to:
 #   - build a checkout with changes to its files (commit them first);
 #   - package an OSP zip whose client modules (cgame, ui) aren't signed with
 #     a key this engine has built in (iortcwosp-sign.py signs them), or that
@@ -30,9 +31,10 @@ OSPZIP=$(readlink -f "$1") || die "$1: not found"
 MP=$(cd "$(dirname "$0")/../.." && pwd)
 OUT=$(mkdir -p "${2:-$MP/build/iortcwosp-release}" && cd "${2:-$MP/build/iortcwosp-release}" && pwd)
 case "$OUT" in *' '*) die "$OUT: the build can't use a path with spaces" ;; esac
-for t in make python3 zip unzip git; do
+for t in make python3 zip unzip git strip; do
 	command -v $t > /dev/null || die "$t is needed"
 done
+command -v i686-w64-mingw32-strip > /dev/null || die "MinGW's i686-w64-mingw32 tools are needed on the PATH"
 
 VERSION=$(sed -n 's/^IORTCWOSP_VERSION *= *//p' "$MP/iortcwosp-version.mk")
 DATE=$(sed -n 's/^IORTCWOSP_DATE *= *//p' "$MP/iortcwosp-version.mk")
@@ -142,11 +144,19 @@ stage "$L" lf qagame_mp_x86.dll \
 	"$LIN/iortcwOSP.x86" "$LIN/iortcwOSPded.x86" "$LIN/renderer_mp_opengl1_i386.so" "$LIN/renderer_mp_rend2_i386.so" \
 	misc/osp/iortcwosp-server.sh
 chmod 755 "$L/iortcwOSP.x86" "$L/iortcwOSPded.x86" "$L/iortcwosp-server.sh"
+# stripped, keeping the release date (-p)
+strip -p "$L/iortcwOSP.x86" "$L/iortcwOSPded.x86" "$L/renderer_mp_opengl1_i386.so" "$L/renderer_mp_rend2_i386.so"
 
 W=$WORK/win32
 stage "$W" crlf qagame.mp.i386.so \
 	"$WIN/iortcwOSP.x86.exe" "$WIN/iortcwOSPded.x86.exe" "$WIN/renderer_mp_opengl1_x86.dll" "$WIN/renderer_mp_rend2_x86.dll" \
 	"$WIN/SDL2.dll" "$WIN/OpenAL32.dll" misc/osp/iortcwosp-server.bat
+# Stripped, keeping the release date. Not only for size: the client links
+# code/libs/win32/libSDL2main.a, whose DWARF 5 debug sections an older MinGW
+# ld (2.35, Debian 11's) puts first in the exe, at address 0, and Windows
+# won't run that exe ("This app can't run on your PC"). SDL2.dll and
+# OpenAL32.dll ship as the repository has them.
+i686-w64-mingw32-strip -p "$W/iortcwOSP.x86.exe" "$W/iortcwOSPded.x86.exe" "$W/renderer_mp_opengl1_x86.dll" "$W/renderer_mp_rend2_x86.dll"
 
 echo "packages:"
 pack "$L" "$OUT/iortcwOSP-$VERSION-linux-i386.zip"
