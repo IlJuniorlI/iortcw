@@ -7,7 +7,7 @@ second, cvar rules in place of PunkBuster's, movement the same at any
 frame rate), set up for OSP out of the box, with OSP's round stats
 uploader for rtcwPro's stats site built into the server.
 
-It plays RtCW multiplayer (protocol 60, and 57 for RtCW 1.41 clients),
+It plays RtCW multiplayer (protocol 61, as iortcw, and 60 for RtCW 1.41),
 lists its servers on the RtCW master server, and needs RtCW 1.41's game
 data. Its version is its own: an OSP release needs no new iortcwOSP, and
 the OSP version a package carries keeps its own number and date.
