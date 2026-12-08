@@ -25,6 +25,9 @@
 # The version's files (iortcwOSP's, not OSP's) carry the release date.
 set -e
 umask 022
+# unzip and zip turn file times to and from local time: in one zone, every
+# machine makes the same zip of the same files
+export TZ=UTC
 
 die() { echo "make-release: $*" >&2; exit 1; }
 
@@ -179,12 +182,14 @@ stage() {	# stage <dir> <eol: lf|crlf> <osp server module to leave out> <files..
 	if [ "$eol" = crlf ]; then
 		crlf "$dir/README-iortcwOSP.txt" "$dir/COPYING.txt" "$dir/osp/iortcwosp-server.cfg"
 	fi
-	# iortcwOSP's files carry the release date; OSP's keep theirs
-	# (and osp/, whose contents this changed), so every build gives the same zip
+	# iortcwOSP's files carry the release date; OSP's keep theirs. Every
+	# folder gets the release date too: osp/ has changed, and unzip dates
+	# a folder the OSP zip has no entry for by the clock. So every build
+	# gives the same zip.
 	for f in "$dir"/* "$dir/osp/iortcwosp-server.cfg"; do
 		[ -d "$f" ] || touch -d "$DATE 12:00" "$f"
 	done
-	touch -d "$DATE 12:00" "$dir/osp" "$dir/main"
+	find "$dir" -type d -exec touch -d "$DATE 12:00" {} +
 	# no write access but the owner's (unzip applies these modes as they are)
 	find "$dir" -type d -exec chmod 755 {} +
 	find "$dir" -type f -exec chmod 644 {} +
