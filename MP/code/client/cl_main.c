@@ -3801,27 +3801,20 @@ void CL_ClientDamageCommand( void ) {
 	// do nothing
 }
 
-#if defined (__i386__)
-#define BIN_STRING "x86"
-#endif
-
 // NERVE - SMF
 void CL_startSingleplayer_f( void ) {
-	char binName[MAX_OSPATH];
+	static const char msg[] = "iortcwOSP has no single player game: start RtCW's, or iortcw's, for that";
 
-#if defined(_WIN64) || defined(__WIN64__)
-	Com_sprintf(binName, sizeof(binName), "ioWolfSP." ARCH_STRING ".exe");
-	Sys_StartProcess( binName, qtrue );
-#elif defined(_WIN32) || defined(__WIN32__)
-	Com_sprintf(binName, sizeof(binName), "ioWolfSP." BIN_STRING ".exe");
-	Sys_StartProcess( binName, qtrue );
-#elif defined(__i386__) && (!defined(_WIN32) || !defined(__WIN32__))
-	Com_sprintf(binName, sizeof(binName), "./iowolfsp." BIN_STRING );
-	Sys_StartProcess( binName, qtrue );
-#else
-	Com_sprintf(binName, sizeof(binName), "./iowolfsp." ARCH_STRING );
-	Sys_StartProcess( binName, qtrue );
-#endif
+	// iortcwOSP ships no single player game. At the menus an error drop
+	// shows the menus' error box (the plain one: nothing of the last server
+	// played); in a game, or with a server running (a client binary can run
+	// one), which an error drop would end, the console says it.
+	if ( clc.state <= CA_DISCONNECTED && !com_sv_running->integer ) {
+		Cvar_Set( "com_errorDiagnoseIP", "" );
+		Cvar_Set( "com_missingFiles", "" );
+		Com_Error( ERR_DROP, "%s", msg );
+	}
+	Com_Printf( "%s\n", msg );
 }
 
 void CL_SaveTranslations_f( void ) {
