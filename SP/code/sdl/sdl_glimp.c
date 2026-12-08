@@ -60,6 +60,8 @@ typedef enum
 SDL_Window *SDL_window = NULL;
 static SDL_GLContext SDL_glContext = NULL;
 
+static void GLimp_ClearProcAddresses( void );
+
 cvar_t *r_allowSoftwareGL; // Don't abort out if a hardware visual can't be obtained
 cvar_t *r_allowResize; // make window resizable
 cvar_t *r_centerWindow;
@@ -101,7 +103,32 @@ void GLimp_Shutdown( void )
 {
 	ri.IN_Shutdown();
 
-	SDL_QuitSubSystem( SDL_INIT_VIDEO );
+	// Keep the video subsystem, and with it the X display, open: closing
+	// the display makes Mesa unload its driver and load it again at the
+	// next GLimp_Init, which can corrupt the heap. SDL_Quit in Sys_Exit
+	// closes it.
+	if( SDL_glContext != NULL )
+	{
+		GLimp_ClearProcAddresses();
+		SDL_GL_DeleteContext( SDL_glContext );
+		SDL_glContext = NULL;
+	}
+
+	if( SDL_window != NULL )
+	{
+		SDL_DestroyWindow( SDL_window );
+		SDL_window = NULL;
+	}
+
+	// Reset the GL attributes, as SDL_Init would: rend2 leaves a 3.2
+	// core context requested, which opengl1 can't draw with.
+#if SDL_VERSION_ATLEAST( 2, 0, 2 )
+	SDL_GL_ResetAttributes();
+#else
+	SDL_GL_SetAttribute( SDL_GL_CONTEXT_PROFILE_MASK, 0 );
+	SDL_GL_SetAttribute( SDL_GL_CONTEXT_MAJOR_VERSION, 2 );
+	SDL_GL_SetAttribute( SDL_GL_CONTEXT_MINOR_VERSION, 1 );
+#endif
 }
 
 /*
