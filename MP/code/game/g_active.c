@@ -1239,6 +1239,14 @@ void ClientThink_real( gentity_t *ent ) {
 		return;
 	}
 
+	// a command older than the player's last move counts no time: only a
+	// player whose spectatorState is SPECTATOR_FOLLOW gets here with one
+	// (exempt from the msec < 1 return above), and limbo sets it and
+	// reinforcing doesn't clear it
+	if ( msec < 0 ) {
+		msec = 0;
+	}
+
 	// perform once-a-second actions
 	ClientTimerActions( ent, msec );
 }
