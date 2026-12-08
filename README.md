@@ -3,6 +3,15 @@
 
 ## iortcw
 
+**This is iortcwOSP's tree** (branch osp): iortcw made to run OSP 0.9.3, whose
+own README is [MP/misc/osp/README-iortcwOSP.txt](MP/misc/osp/README-iortcwOSP.txt).
+Below is iortcw's README, with the settings this tree adds. Where it names
+iortcw's files and folders, iortcwOSP has its own: the game is iortcwOSP.x86
+(iortcwOSP.x86.exe on Windows) and the server iortcwOSPded.x86 (.exe), and
+the home folder is ~/.iortcwOSP on Linux and Documents\iortcwOSP on
+Windows. The install steps below are for iortcw's releases; iortcwOSP's
+are in its README.
+
 The intent of this project is to provide a baseline RTCW which may be used
 for further development and fun. 
 Some of the major features currently implemented are:
@@ -23,7 +32,7 @@ Some of the major features currently implemented are:
   * cl_guid support
   * HTTP/FTP download redirection (using cURL)
   * Multiuser support on Windows systems (user specific game data
-    is stored in "My Documents\RTCW")
+    is stored in "My Documents\RTCW"; iortcwOSP's in "Documents\iortcwOSP")
   * PNG support
   * Many, many bug fixes
 
@@ -406,11 +415,15 @@ On NT-based such as Windows XP, this is usually a directory named:
 "C:\Documents and Settings\%USERNAME%\My Docuemtns\RTCW"
 
 On Windows Vista, Windows 7, and Windows 10 will use a directory like:
-"C:\Users\%USERNAME%\Documents\RTCW"
+"C:\Users\%USERNAME%\Documents\RTCW" (iortcwOSP: "C:\Users\%USERNAME%\Documents\iortcwOSP")
 
 You can revert to the old single-user behaviour by setting the fs_homepath cvar to the directory where iortcw is installed.  For example:
 
 	ioWolfMP.exe +set fs_homepath "c:\iortcw"
+
+or for iortcwOSP:
+
+	iortcwOSP.x86.exe +set fs_homepath "c:\iortcwOSP"
     
 Note that this cvar MUST be set as a command line parameter.
 
@@ -502,7 +515,7 @@ in any links/scripts you install for your users to start the game. The binary mu
 condition is met, the game will set com_standalone to 1 and is then running in stand alone mode.
   
   
-If you want the engine to use a different directory in your homepath than e.g. "My Documents\RTCW" on Windows or ".wolf" on Linux, then set a new name at startup by adding
+If you want the engine to use a different directory in your homepath than e.g. "My Documents\RTCW" on Windows or ".wolf" on Linux ("Documents\iortcwOSP" and ".iortcwOSP" for iortcwOSP), then set a new name at startup by adding
   
     +set com_homepath <homedirname>
   

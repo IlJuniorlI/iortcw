@@ -5,6 +5,11 @@ Rend2 is an alternate renderer for iortcw.  It aims to implement modern
 features and technologies into the id tech 3 engine, but without sacrificing
 compatibility with existing RTCW mods.
 
+(iortcwOSP: rend2 comes with the game, as renderer_mp_rend2_i386.so and
+renderer_mp_rend2_x86.dll, so it needs no install: start iortcwOSP.x86, or
+iortcwOSP.x86.exe, and go on at RUNNING, step 2. The steps below are
+iortcw's.)
+
 
 -------------------------------------------------------------------------------
   FEATURES
