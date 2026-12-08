@@ -2009,7 +2009,11 @@ void ClientSpawn( gentity_t *ent, qboolean revived ) {
 	// run a client frame to drop exactly to the floor,
 	// initialize animations and other things
 	client->ps.commandTime = level.time - 100;
-	ent->client->pers.cmd.serverTime = level.time;
+	// ClientThink keeps this command as the frame's previous one
+	// (pers.oldcmd), and Pmove takes the aim spread's time from it, so
+	// give it the frame's start. At level.time, after the command the
+	// frame runs to, that time would be negative and grow the spread.
+	ent->client->pers.cmd.serverTime = client->ps.commandTime;
 	ClientThink( ent - g_entities );
 
 	// run the presend to set anything else
