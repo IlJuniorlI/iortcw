@@ -7,8 +7,11 @@ the OSP 0.9.3 tree), into the server. With sv_ospStats 1 the server follows
 the lines OSP writes to its g_log file as the game writes them, tracks
 rounds and players as ospstats does, and saves an rtcwPro stats file (JSON)
 for every round played to its end: byte for byte the file ospstats.py makes
-of the same log. Names and comments follow ospstats.py, so the two read
-side by side.
+of the same log, but for the player ids (every player goes under their OSP
+id here, never their cl_guid, which players who share a CD key share) and
+for a line break inside one write of the game's (read as a space: see
+SV_OspStatsGameWrite). Names and comments follow ospstats.py, so the two
+read side by side.
 
 What ospstats.py needs to read a log from outside (offsets, a log cut or
 replaced, starting again in a round) has no place here: the server sees
@@ -4996,13 +4999,21 @@ The game wrote to a file (G_FS_WRITE): its g_log lines go to the tracker.
 */
 void SV_OspStatsGameWrite( const void *data, int len, fileHandle_t f ) {
 	const char *p = data;
-	int i;
+	int i, last;
 
 	if ( !os_logHandle || f != os_logHandle || !os_liveOn || len <= 0 ) {
 		return;
 	}
+	// The game writes a line at a time (G_LogPrintf), so only the last line
+	// break of a write ends a line: one before it came from inside a logged
+	// text, such as a player's name (the engine lets a name hold one), and
+	// would start a line of the player's making (a fake round end, a fake
+	// kill). It is read as a space. OSP 0.9.3 cleans names in its log
+	// itself; an older OSP doesn't.
+	for ( last = len - 1; last >= 0 && p[last] != '\n'; last-- ) {
+	}
 	for ( i = 0; i < len; i++ ) {
-		if ( p[i] == '\n' ) {
+		if ( i == last ) {
 			if ( !os_lineTooLong ) {
 				while ( os_lineLen && os_line[os_lineLen - 1] == '\r' ) {
 					os_lineLen--;
@@ -5013,7 +5024,7 @@ void SV_OspStatsGameWrite( const void *data, int len, fileHandle_t f ) {
 			os_lineLen = 0;
 			os_lineTooLong = qfalse;
 		} else if ( os_lineLen < OS_MAX_LINE - 1 ) {
-			os_line[os_lineLen++] = p[i];
+			os_line[os_lineLen++] = p[i] == '\n' ? ' ' : p[i];
 		} else {
 			os_lineTooLong = qtrue;
 		}
@@ -5057,9 +5068,11 @@ void SV_OspStatsGameStarted( void ) {
 SV_OspStatsReplay_f
 
 ospstats_replay <log>: reads a finished g_log file (a path in the game's
-folders, as g_log) as the server would have read it, and saves its rounds
-in the data folder's replay/outbox, which is never sent. Changes nothing
-of the server's own.
+folders, as g_log) as the server would have read it, but a line at each
+line break (the file no longer shows which came inside one game write,
+which the server reads as a space), and saves its rounds in the data
+folder's replay/outbox, which is never sent. Changes nothing of the
+server's own.
 ==================
 */
 static void SV_OspStatsReplay_f( void ) {
