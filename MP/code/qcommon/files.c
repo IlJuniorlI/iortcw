@@ -1574,6 +1574,33 @@ const char *FS_ModuleRefusal( void ) {
 	return fs_moduleRefusal;
 }
 
+/*
+=================
+FS_RefuseUnloadedDll
+
+iortcwOSP: a cgame dll that FS_FindVM took from a pak (on the checksum list,
+or signed) and that the system then could not load is, like a cgame that
+isn't trusted, not swapped for another folder's (main's stock one, which
+can't play the server's game). qtrue, with FS_ModuleRefusal saying why,
+when the module search is to stop there.
+=================
+*/
+qboolean FS_RefuseUnloadedDll( void *startSearch, const char *name, const char *dllPath ) {
+#ifndef STANDALONE
+	searchpath_t *search = startSearch;
+
+	if ( Q_stricmp( name, "cgame" ) || !search || !search->pack ) {
+		return qfalse;
+	}
+	Com_sprintf( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "%s in %s/%s.pk3 cannot be loaded "
+		"from %s (the console says why)", Sys_GetDLLName( name ), search->pack->pakGamename,
+		search->pack->pakBasename, dllPath );
+	return qtrue;
+#else
+	return qfalse;
+#endif
+}
+
 int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, qboolean unpure, int enableQvm)
 {
 	searchpath_t *search, *lastSearch;

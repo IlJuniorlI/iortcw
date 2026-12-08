@@ -653,7 +653,15 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 				vm->systemCall = systemCalls;
 				return vm;
 			}
-			
+
+			// iortcwOSP: a cgame from a pak that can't be loaded is not
+			// swapped for one from another place either
+			if ( FS_RefuseUnloadedDll( startSearch, module, filename ) )
+			{
+				retval = FS_VM_REFUSED;
+				break;
+			}
+
 			Com_Printf("Failed loading dll, trying next\n");
 		}
 		else if ( retval == FS_VM_REFUSED )
