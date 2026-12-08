@@ -353,10 +353,6 @@ const char *SV_OspCurlVersion( void ) {
 	return oc_loaded ? oc_version : "";
 }
 
-qboolean SV_OspCurlBusy( void ) {
-	return oc_easy != NULL;
-}
-
 static size_t SV_OspCurlBody( char *data, size_t size, size_t n, void *unused ) {
 	size_t len = size * n, room = OC_KEEP - oc_answer.textLen;
 

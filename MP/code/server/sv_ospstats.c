@@ -4695,18 +4695,68 @@ static void OS_SayKey( int state ) {
 	}
 }
 
+// whether the outbox file name is due to be sent (now; no wait reaches past top)
+static qboolean OS_Due( const char *name, int64_t now, int64_t top ) {
+	osNamed_t *next;
+
+	if ( !OS_IsJsonName( name ) || OS_NamedFind( &os_stuck, name ) ) {
+		return qfalse;
+	}
+	next = OS_NamedFind( &os_nextTry, name );
+	if ( next && next->v > top ) {
+		next->v = top;
+		os_stateChanged = qtrue;
+	}
+	return !next || next->v <= now;
+}
+
+// whether a file may go out: the key file is where it may be sent from and
+// holds a key (in key), and libcurl is there
+static qboolean OS_CanSend( char *key, const char *outbox ) {
+	char game[MAX_OSPATH];
+	int state;
+
+	if ( OS_InGameFolder( os_keyFile, game, sizeof( game ) ) ) {
+		if ( !os_toldKeyPlace ) {
+			os_toldKeyPlace = qtrue;
+			Com_Printf( S_COLOR_YELLOW "ospstats: the API key file %s is inside the game folder %s, where the "
+				"console's exec (rcon's too) can read it, and a web server that hands out that folder, or a copy "
+				"of it, would hand it out: the key is not sent from there. Move it (sv_ospStatsKeyFile, "
+				"sv_ospStatsDir) and start the server again; rounds are kept in %s\n", os_keyFile, game, outbox );
+		}
+		return qfalse;
+	}
+	state = OS_ReadKey( key );
+	if ( state != os_keyState ) {
+		OS_SayKey( state );
+		os_keyState = state;
+	}
+	if ( state != 1 ) {
+		return qfalse;
+	}
+	if ( !SV_OspCurlLoad() ) {
+		if ( !os_toldCurl ) {
+			Com_Printf( S_COLOR_YELLOW "ospstats: %s; rounds are kept in %s and not sent\n", SV_OspCurlWhy(), outbox );
+			os_toldCurl = qtrue;
+		}
+		return qfalse;
+	}
+	return qtrue;
+}
+
 /*
 ==================
 OS_SendNext
 
 Sends the next file that is due, if sending is on and the key, libcurl
 and the site's address are there (ospstats' send_due, a file at a time).
+The key is read only when a file is due.
 ==================
 */
 static void OS_SendNext( void ) {
-	char key[OS_MAX_KEY + 1], outbox[MAX_OSPATH], why[256], matchId[24], game[MAX_OSPATH];
+	char key[OS_MAX_KEY + 1], outbox[MAX_OSPATH], why[256], matchId[24];
 	char **names, *body, *b64;
-	int num, i, len, b64len, state;
+	int num, i, len, b64len;
 	int64_t now, top;
 
 	if ( !os_live.s.send ) {
@@ -4721,33 +4771,7 @@ static void OS_SendNext( void ) {
 		}
 		return;
 	}
-	state = OS_ReadKey( key );
-	if ( state != os_keyState ) {
-		OS_SayKey( state );
-		os_keyState = state;
-	}
-	if ( state != 1 ) {
-		return;
-	}
-	if ( OS_InGameFolder( os_keyFile, game, sizeof( game ) ) ) {
-		if ( !os_toldKeyPlace ) {
-			os_toldKeyPlace = qtrue;
-			Com_Printf( S_COLOR_YELLOW "ospstats: the API key file %s is inside the game folder %s, where the "
-				"console's exec (rcon's too) can read it, and a web server that hands out that folder, or a copy "
-				"of it, would hand it out: the key is not sent from there. Move it (sv_ospStatsKeyFile, "
-				"sv_ospStatsDir) and start the server again; rounds are kept in %s\n", os_keyFile, game, outbox );
-		}
-		Com_Memset( key, 0, sizeof( key ) );
-		return;
-	}
-	if ( !SV_OspCurlLoad() ) {
-		if ( !os_toldCurl ) {
-			Com_Printf( S_COLOR_YELLOW "ospstats: %s; rounds are kept in %s and not sent\n", SV_OspCurlWhy(), outbox );
-			os_toldCurl = qtrue;
-		}
-		Com_Memset( key, 0, sizeof( key ) );
-		return;
-	}
+	// nothing is read while the sending waits (the site was down, say)
 	now = time( NULL );
 	top = now + OS_LongestWait();
 	if ( os_waitUntil > top ) {
@@ -4755,50 +4779,45 @@ static void OS_SendNext( void ) {
 		os_stateChanged = qtrue;
 	}
 	if ( os_waitUntil > now ) {
-		Com_Memset( key, 0, sizeof( key ) );
 		return;
 	}
 	names = OS_ListDir( outbox, &num );
-	for ( i = 0; i < num; i++ ) {
-		const char *name = names[i];
-		osNamed_t *next;
+	for ( i = 0; i < num && !OS_Due( names[i], now, top ); i++ ) {
+	}
+	key[0] = 0;
+	if ( i < num && OS_CanSend( key, outbox ) ) {
+		for ( ; i < num; i++ ) {
+			const char *name = names[i];
 
-		if ( !OS_IsJsonName( name ) || OS_NamedFind( &os_stuck, name ) ) {
-			continue;
-		}
-		next = OS_NamedFind( &os_nextTry, name );
-		if ( next && next->v > top ) {
-			next->v = top;
-			os_stateChanged = qtrue;
-		}
-		if ( next && next->v > now ) {
-			continue;
-		}
-		body = OS_ReadFile( OS_Path( outbox, name, NULL ), &len );
-		if ( !body ) {
-			OS_SetAside( outbox, name, ".bad", va( "unreadable (%s)", strerror( errno ) ) );
-			continue;
-		}
-		if ( !OS_MatchId( body, len, matchId, why, sizeof( why ) ) ) {
+			if ( !OS_Due( name, now, top ) ) {
+				continue;
+			}
+			body = OS_ReadFile( OS_Path( outbox, name, NULL ), &len );
+			if ( !body ) {
+				OS_SetAside( outbox, name, ".bad", va( "unreadable (%s)", strerror( errno ) ) );
+				continue;
+			}
+			if ( !OS_MatchId( body, len, matchId, why, sizeof( why ) ) ) {
+				free( body );
+				OS_SetAside( outbox, name, ".bad", va( "unreadable (%s)", why ) );
+				continue;
+			}
+			b64 = OS_Base64( body, len, &b64len );
 			free( body );
-			OS_SetAside( outbox, name, ".bad", va( "unreadable (%s)", why ) );
-			continue;
-		}
-		b64 = OS_Base64( body, len, &b64len );
-		free( body );
-		if ( !SV_OspCurlStart( os_url, os_urlHost, os_urlPort, matchId, key, b64, b64len, os_live.s.timeout,
-				why, sizeof( why ) ) ) {
+			if ( !SV_OspCurlStart( os_url, os_urlHost, os_urlPort, matchId, key, b64, b64len, os_live.s.timeout,
+					why, sizeof( why ) ) ) {
+				free( b64 );
+				os_waitUntil = now + 60 * os_live.s.retryMinutes;
+				os_stateChanged = qtrue;
+				OS_Say( NULL, "%s not sent: %s; sending again in %d min", name, why, os_live.s.retryMinutes );
+				break;
+			}
 			free( b64 );
-			os_waitUntil = now + 60 * os_live.s.retryMinutes;
-			os_stateChanged = qtrue;
-			OS_Say( NULL, "%s not sent: %s; sending again in %d min", name, why, os_live.s.retryMinutes );
+			os_posting = OS_StrDup( name );
+			os_postedAt = now;
+			Q_strncpyz( os_postKey, key, sizeof( os_postKey ) );
 			break;
 		}
-		free( b64 );
-		os_posting = OS_StrDup( name );
-		os_postedAt = now;
-		Q_strncpyz( os_postKey, key, sizeof( os_postKey ) );
-		break;
 	}
 	OS_FreeNames( names, num );
 	Com_Memset( key, 0, sizeof( key ) );
