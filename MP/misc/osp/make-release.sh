@@ -13,9 +13,11 @@
 #
 # It builds Linux i386 (make) and win32 (cross-make-mingw.sh, so MinGW's
 # i686-w64-mingw32 tools must be on the PATH) in OUT-DIR, from scratch and
-# without the git suffix on the version, ships iortcwOSP's binaries stripped
-# (as "make copyfiles" installs them), and refuses to:
-#   - build a checkout with changes to its files (commit them first);
+# without the git suffix on the version, with the Makefile's own settings
+# (none from the environment, and no Makefile.local), ships iortcwOSP's
+# binaries stripped (as "make copyfiles" installs them), and refuses to:
+#   - build a checkout with changes to its files (commit them first), or
+#     with a Makefile.local;
 #   - package an OSP zip whose client modules (cgame, ui) aren't signed with
 #     a key this engine has built in (iortcwosp-sign.py signs them), or that
 #     lacks a platform's client or server modules.
@@ -50,6 +52,7 @@ DATE=$(sed -n 's/^IORTCWOSP_DATE *= *//p' "$MP/iortcwosp-version.mk")
 cd "$MP"
 git update-index -q --refresh
 git diff --quiet HEAD -- || die "the checkout has changes: commit them first (git status)"
+[ ! -e Makefile.local ] || die "$MP/Makefile.local changes what the Makefile builds: move it away for a release"
 echo "iortcwOSP $VERSION ($DATE), from $(git log -1 --format='%h %s')"
 
 WORK=$OUT/work
@@ -104,13 +107,38 @@ done
 	echo "make-release: warning: $1 has no osp/stopwatch-pub-server.cfg, which iortcwosp-server.cfg runs" >&2
 
 # --- the builds: from scratch, without the git suffix
+# The Makefile takes any variable from the environment (CFLAGS, CC, ARCH,
+# PLATFORM, VERSION, USE_*, BUILD_* and the rest): the builds get none of it,
+# only the PATH, make's -j, and for the Linux build the compiler's search
+# paths (a 32-bit build may need them; MinGW's compilers would read the
+# Linux headers and libraries through them)
+# make's -j from MAKEFLAGS, as make reads it: -jN, -j N, --jobs=N, --jobs N,
+# in -kjN, or in a first word without its dash (kj8); the last one counts.
+# A -j with no number, no limit, gets one job per core instead.
+jobs=
+flags=" $MAKEFLAGS "
+if [[ $flags =~ ^\ *([A-Za-z][A-Za-z0-9]*)\ (.*)$ ]]; then
+	flags=" -${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"
+fi
+if [[ $flags =~ ^.*\ (-[A-Za-z]*j|--jobs)(=?\ *([0-9]+))?\  ]]; then
+	jobs=-j${BASH_REMATCH[3]:-$(getconf _NPROCESSORS_ONLN)}
+fi
+build_env() {	# build_env <host|cross> <command...>
+	local v vars=()
+	if [ "$1" = host ]; then
+		for v in CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH LIBRARY_PATH; do
+			[ -z "${!v}" ] || vars+=("$v=${!v}")
+		done
+	fi
+	shift
+	[ -z "$TMPDIR" ] || vars+=("TMPDIR=$TMPDIR")
+	[ -z "$jobs" ] || vars+=("MAKEFLAGS=$jobs")
+	env -i PATH="$PATH" HOME="$HOME" LC_ALL=C "${vars[@]}" "$@"
+}
 echo "building Linux i386 (log: $WORK/linux.log)"
-make release GIT_REV= BUILD_DIR="$WORK/build" > "$WORK/linux.log" 2>&1 || die "the Linux build failed: $WORK/linux.log"
+build_env host make release GIT_REV= BUILD_DIR="$WORK/build" > "$WORK/linux.log" 2>&1 || die "the Linux build failed: $WORK/linux.log"
 echo "building win32 (log: $WORK/win32.log)"
-# without the host compiler's search paths, set for a 32-bit Linux build:
-# MinGW's compilers would read the Linux headers and libraries
-env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u LIBRARY_PATH \
-	./cross-make-mingw.sh release GIT_REV= BUILD_DIR="$WORK/build" > "$WORK/win32.log" 2>&1 || die "the win32 build failed: $WORK/win32.log"
+build_env cross ./cross-make-mingw.sh release GIT_REV= BUILD_DIR="$WORK/build" > "$WORK/win32.log" 2>&1 || die "the win32 build failed: $WORK/win32.log"
 LIN=$WORK/build/release-linux-x86
 WIN=$WORK/build/release-mingw32-x86
 
