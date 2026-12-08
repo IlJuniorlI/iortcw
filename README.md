@@ -299,7 +299,7 @@ New installs start with cl_maxpackets 125, snaps 40 and rate 90000; saved config
 ###### Using shared libraries instead of qvm:
 
 To force RTCW-MP to use shared libraries, run it with the following
-  parameters: +set vm_cgame 0 +set vm_game 0 +set vm_ui 0
+  parameters: +set vm_game 0 (iortcwOSP never runs a cgame or ui qvm)
 
 ###### Movement at any frame rate (g_decoupleFps)
 

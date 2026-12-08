@@ -211,7 +211,8 @@ static const unsigned int mppak_checksums[] = {
 // list of known paks' checksums is not used: a pak's checksum is taken from
 // the CRCs its zip directory lists, which whoever makes the zip writes, so a
 // pak can show a known pak's checksum and hold other files. See
-// FS_CL_ExtractTrustedFromPakFile.
+// FS_CL_ExtractTrustedFromPakFile. (A qvm cgame or ui is never run: see
+// FS_UncheckedModuleAllowed.)
 static const struct {
 	const char *release;
 	const char *name;
@@ -1600,7 +1601,8 @@ Find a suitable VM file in search path order.
 
 In each searchpath try:
  - open DLL file
- - open QVM file if QVM loading enabled
+ - open QVM file if QVM loading enabled (iortcwOSP: a qagame's only, see
+   FS_UncheckedModuleAllowed)
 
 write found DLL or QVM to "found" and return VMI_NATIVE if DLL, VMI_COMPILED if QVM
 Return the searchpath in "startSearch".
@@ -1616,17 +1618,18 @@ static char fs_moduleRefusal[MAX_STRING_CHARS];
 
 /*
 =================
-FS_LooseDllAllowed
+FS_UncheckedModuleAllowed
 
-iortcwOSP: a cgame or ui comes from a pak only (a known release's, or
-signed), checked and extracted again every time it is loaded: never a dll
-found loose in a game folder, which may be one an earlier OSP extracted
-there (an OSP update would then not take effect at the menus, or on a
-server that isn't pure), or one something else put there, which no one
-checked. A qagame, the server's own, may be loose, as OSP ships it.
+iortcwOSP: a cgame or ui is run only as a dll from a pak (a known
+release's, or signed), checked and extracted again every time it is
+loaded: never a dll found loose in a game folder, which may be one an
+earlier OSP extracted there (an OSP update would then not take effect at
+the menus, or on a server that isn't pure), or one something else put
+there, which no one checked; and never a qvm, loose or in a pak (OSP has
+none). A qagame, the server's own, may be loose, as OSP ships it, or a qvm.
 =================
 */
-static qboolean FS_LooseDllAllowed( const char *name ) {
+static qboolean FS_UncheckedModuleAllowed( const char *name ) {
 #ifndef STANDALONE
 	return !Q_stricmp( name, "qagame" );
 #else
@@ -1677,15 +1680,17 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 	pack_t *pack;
 	char dllName[MAX_OSPATH], qvmName[MAX_OSPATH];
 	char *netpath;
-	// iortcwOSP: a cgame turned down with no pure server, and why
+	// iortcwOSP: a cgame turned down only if the rest of its game folder
+	// holds no trusted one (with no pure server, or a qvm), and why
 	searchpath_t *refused = NULL;
 	char refusal[MAX_STRING_CHARS];
 
 	if(!fs_searchpaths)
 		Com_Error(ERR_FATAL, "Filesystem call made without initialization");
 
-	if(enableQvm)
-		Com_sprintf(qvmName, sizeof(qvmName), "vm/%s.mp.qvm", name);
+	// iortcwOSP: also when qvms aren't enabled, as a cgame that comes as a
+	// qvm only is turned down
+	Com_sprintf(qvmName, sizeof(qvmName), "vm/%s.mp.qvm", name);
 
 	Q_strncpyz(dllName, Sys_GetDLLName(name), sizeof(dllName));
 
@@ -1711,13 +1716,14 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 
 			netpath = FS_BuildOSPath(dir->path, dir->gamedir, dllName);
 
-			if(enableQvm && FS_FOpenFileReadDir(qvmName, search, NULL, qfalse, unpure) > 0)
+			if(enableQvm && FS_UncheckedModuleAllowed(name)
+					&& FS_FOpenFileReadDir(qvmName, search, NULL, qfalse, unpure) > 0)
 			{
 				*startSearch = search;
 				return VMI_COMPILED;
 			}
 
-			if(dir->allowUnzippedDLLs && FS_LooseDllAllowed(name) && FS_FileInPathExists(netpath))
+			if(dir->allowUnzippedDLLs && FS_UncheckedModuleAllowed(name) && FS_FileInPathExists(netpath))
 			{
 				Q_strncpyz(found, netpath, foundlen);
 				*startSearch = search;
@@ -1741,7 +1747,8 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
                                 }
 		        }
 
-			if(enableQvm && FS_FOpenFileReadDir(qvmName, search, NULL, qfalse, unpure) > 0)
+			if(enableQvm && FS_UncheckedModuleAllowed(name)
+					&& FS_FOpenFileReadDir(qvmName, search, NULL, qfalse, unpure) > 0)
 			{
 				*startSearch = search;
 
@@ -1755,14 +1762,13 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 			{
 				netpath = FS_BuildOSPath(fs_homepath->string, pack->pakGamename, dllName);
 #ifndef STANDALONE
-				qboolean trusted = qfalse;
-
 				// iortcwOSP: a pak's dll is looked at only in a pak the
 				// server lists when it is pure (FS_PakIsPure: FS_ReadFileDir
 				// checks that, FS_FOpenFileReadDir without a handle doesn't),
 				// and extracted only when it is trusted
-				if (FS_PakIsPure(pack)
-						&& FS_FOpenFileReadDir(dllName, search, NULL, qfalse, unpure) > 0)
+				qboolean pure = FS_PakIsPure(pack), trusted = qfalse;
+
+				if (pure && FS_FOpenFileReadDir(dllName, search, NULL, qfalse, unpure) > 0)
 				{
 					trusted = FS_CL_ExtractTrustedFromPakFile(search, netpath, dllName);
 
@@ -1774,7 +1780,7 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 					if (!trusted && !Q_stricmp(name, "cgame"))
 					{
 						// A pure server's paks are the server's choice, and
-						// the first is the one; with none (sv_pure 0, a
+						// the first dll is the one; with none (sv_pure 0, a
 						// demo) the folder's other paks may hold a trusted
 						// one, so the first refusal stands only if none does
 						if (fs_numServerPaks)
@@ -1787,6 +1793,22 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 							refused = search;
 							Q_strncpyz(refusal, fs_moduleRefusal, sizeof(refusal));
 						}
+					}
+				}
+				// A cgame or ui that comes as a qvm only is not run
+				// (FS_UncheckedModuleAllowed), as if it weren't there; but
+				// then, with no other pak of the folder holding a trusted
+				// dll, a cgame isn't taken from another folder either: the
+				// client is turned away, and says why
+				else if (pure && FS_FOpenFileReadDir(qvmName, search, NULL, qfalse, unpure) > 0)
+				{
+					Com_Printf(S_COLOR_YELLOW "%s in %s is a QVM, which iortcwOSP does not run\n",
+						qvmName, pack->pakFilename);
+					if (!refused && !Q_stricmp(name, "cgame"))
+					{
+						refused = search;
+						Com_sprintf(refusal, sizeof(refusal), "%s in %s/%s.pk3 is a QVM, which "
+							"iortcwOSP does not run", qvmName, pack->pakGamename, pack->pakBasename);
 					}
 				}
 
