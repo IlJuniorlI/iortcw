@@ -2852,24 +2852,49 @@ static const char *OS_Path( const char *dir, const char *sub, const char *name )
 	return buf[which];
 }
 
+#ifdef _WIN32
+// errno for a MoveFileEx that failed (it sets none; OS_WriteFile's callers test and print errno)
+static int OS_MoveErrno( void ) {
+	DWORD e = GetLastError();
+
+	if ( e == ERROR_ALREADY_EXISTS || e == ERROR_FILE_EXISTS ) {
+		return EEXIST;
+	}
+	return e == ERROR_ACCESS_DENIED || e == ERROR_SHARING_VIOLATION ? EACCES : EIO;
+}
+#endif
+
 /*
 ==================
-OS_WriteAtomic
+OS_WriteFile
 
-Writes data to path.tmp and puts it in path's place; with sync, flushed to
-the disk first (a stats file). state.json is written without: it is
-written after each file sent, and the server frame must not wait on the
-disk for it. A crash may then leave it damaged, and it is moved aside when
-it is next read (the waits it held are learnt again from the site's
-answers).
+Writes data to a file of this process's own next to path (path.<pid>.tmp:
+servers may share the data folder), then puts it in path's place: with
+replace, over a file there; without, only if there is none (errno EEXIST
+if there is). With sync, flushed to the disk first (a stats file).
+state.json is written without: it is written after each file sent, and
+the server frame must not wait on the disk for it. A crash may then leave
+it damaged, and it is moved aside when it is next read (the waits it held
+are learnt again from the site's answers). On a failure, errno says why
+(on Windows too, where the moves set none).
 ==================
 */
-static qboolean OS_WriteAtomic( const char *path, const char *data, int len, qboolean sync ) {
+static qboolean OS_WriteFile( const char *path, const char *data, int len, qboolean sync, qboolean replace ) {
 	char tmp[MAX_OSPATH];
 	FILE *f;
 	qboolean ok;
 
-	Com_sprintf( tmp, sizeof( tmp ), "%s.tmp", path );
+	// the process's own (two servers may share the data folder); a path too
+	// long for it would be cut, down to the path itself
+	if ( strlen( path ) + 16 >= sizeof( tmp ) ) {
+		errno = ENAMETOOLONG;
+		return qfalse;
+	}
+#ifdef _WIN32
+	Com_sprintf( tmp, sizeof( tmp ), "%s.%lu.tmp", path, (unsigned long)GetCurrentProcessId() );
+#else
+	Com_sprintf( tmp, sizeof( tmp ), "%s.%ld.tmp", path, (long)getpid() );
+#endif
 	f = Sys_FOpen( tmp, "wb" );
 	if ( !f ) {
 		return qfalse;
@@ -2884,15 +2909,67 @@ static qboolean OS_WriteAtomic( const char *path, const char *data, int len, qbo
 #endif
 	}
 	ok = fclose( f ) == 0 && ok;
+	if ( ok && !replace ) {
+		// put in place only if no file of that name is there (another
+		// server's may have come between)
 #ifdef _WIN32
-	ok = ok && MoveFileExA( tmp, path, MOVEFILE_REPLACE_EXISTING | ( sync ? MOVEFILE_WRITE_THROUGH : 0 ) );
+		if ( !MoveFileExA( tmp, path, sync ? MOVEFILE_WRITE_THROUGH : 0 ) ) {
+			int e = OS_MoveErrno();
+
+			remove( tmp );
+			errno = e;
+			return qfalse;
+		}
+		return qtrue;
+#else
+		if ( link( tmp, path ) == 0 ) {
+			remove( tmp );
+			return qtrue;
+		}
+		if ( errno == EEXIST || OS_FileExists( path ) ) {
+			remove( tmp );
+			errno = EEXIST;
+			return qfalse;
+		}
+		// (a file system without hard links: as close as rename gets)
+#endif
+	}
+#ifdef _WIN32
+	if ( ok && !MoveFileExA( tmp, path, MOVEFILE_REPLACE_EXISTING | ( sync ? MOVEFILE_WRITE_THROUGH : 0 ) ) ) {
+		errno = OS_MoveErrno();
+		ok = qfalse;
+	}
 #else
 	ok = ok && rename( tmp, path ) == 0;
 #endif
 	if ( !ok ) {
+		int e = errno;
+
 		remove( tmp );
+		errno = e;
 	}
 	return ok;
+}
+
+// writes path whole, over what is there
+static qboolean OS_WriteAtomic( const char *path, const char *data, int len, qboolean sync ) {
+	return OS_WriteFile( path, data, len, sync, qtrue );
+}
+
+static char *OS_ReadFile( const char *path, int *len );
+
+// whether the file at path holds data (len bytes)
+static qboolean OS_SameFile( const char *path, const char *data, int len ) {
+	int flen;
+	char *text = OS_ReadFile( path, &flen );
+	qboolean same;
+
+	if ( !text ) {
+		return qfalse;
+	}
+	same = flen == len && !memcmp( text, data, len );
+	free( text );
+	return same;
 }
 
 /*
@@ -2903,9 +2980,13 @@ Says what becomes of a round, and saves it in the outbox: whether it is
 there.
 ==================
 */
+#define OS_NAMES	9	// the names a round may be saved under: NAME.json, NAME.2.json ... NAME.9.json
+
 static qboolean OS_Deliver( osTracker_t *tr, const osRound_t *r, const osBuilt_t *b ) {
 	osBuf_t reasons;
 	const char *outbox, *path;
+	char name[sizeof( b->name ) + 8];
+	int n, look;
 
 	if ( b->unidentified ) {
 		OS_Say( tr, "%s: %d player(s) without a player id left out", b->desc, b->unidentified );
@@ -2924,19 +3005,49 @@ static qboolean OS_Deliver( osTracker_t *tr, const osRound_t *r, const osBuilt_t
 		OB_Free( &reasons );
 		return qfalse;
 	}
-	// whether a file of that name is in the outbox or sent already (the same round)
-	if ( OS_FileExists( OS_Path( tr->dir, "outbox", b->name ) ) || OS_FileExists( OS_Path( tr->dir, "sent", b->name ) ) ) {
-		OS_Say( tr, "%s: already saved as %s; not saved again", b->desc, b->name );
-		return qtrue;
-	}
 	outbox = OS_Path( tr->dir, "outbox", NULL );
-	path = OS_Path( tr->dir, "outbox", b->name );
-	if ( !OS_MakeDirs( outbox ) || !OS_WriteAtomic( path, b->doc.s, b->doc.len, qtrue ) ) {
-		OS_Say( tr, "%s: could not be saved as %s (%s); not sent", b->desc, path, strerror( errno ) );
+	if ( !OS_MakeDirs( outbox ) ) {
+		OS_Say( tr, "%s: could not be saved in %s (%s); not sent", b->desc, outbox, strerror( errno ) );
 		return qfalse;
 	}
-	OS_Say( tr, "%s: %d players, saved as %s", b->desc, b->numStats, b->name );
-	return qtrue;
+	// A file of that name in the outbox, or sent already: the same round
+	// when it holds the same, and otherwise another (a server that shares
+	// the data folder can end a round of a match that began in the same
+	// second on the same map), which goes under the next free name
+	for ( n = 1; n <= OS_NAMES; n++ ) {
+		if ( n == 1 ) {
+			Q_strncpyz( name, b->name, sizeof( name ) );
+		} else {
+			Com_sprintf( name, sizeof( name ), "%.*s.%d.json", (int)( strlen( b->name ) - strlen( ".json" ) ),
+				b->name, n );
+		}
+		// (looked at again when another server's file of that name came
+		// between, just now: it may hold this round)
+		for ( look = 0; look < 4; look++ ) {
+			if ( OS_SameFile( OS_Path( tr->dir, "outbox", name ), b->doc.s, b->doc.len )
+					|| OS_SameFile( OS_Path( tr->dir, "sent", name ), b->doc.s, b->doc.len ) ) {
+				OS_Say( tr, "%s: already saved as %s; not saved again", b->desc, name );
+				return qtrue;
+			}
+			if ( OS_FileExists( OS_Path( tr->dir, "outbox", name ) )
+					|| OS_FileExists( OS_Path( tr->dir, "sent", name ) ) ) {
+				break;
+			}
+			path = OS_Path( tr->dir, "outbox", name );
+			if ( OS_WriteFile( path, b->doc.s, b->doc.len, qtrue, qfalse ) ) {
+				OS_Say( tr, "%s: %d players, saved as %s%s", b->desc, b->numStats, name,
+					n > 1 ? " (another round holds its usual name)" : "" );
+				return qtrue;
+			}
+			if ( errno != EEXIST ) {
+				OS_Say( tr, "%s: could not be saved as %s (%s); not sent", b->desc, path, strerror( errno ) );
+				return qfalse;
+			}
+		}
+	}
+	OS_Say( tr, "%s: could not be saved: %s and %d more names are taken by other rounds; not sent", b->desc,
+		b->name, OS_NAMES - 1 );
+	return qfalse;
 }
 
 /*

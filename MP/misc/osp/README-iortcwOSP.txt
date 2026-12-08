@@ -309,7 +309,9 @@ To send one again, rename it back to NAME (ending in .json).
 
 Several servers may share one data folder (the same sv_ospStatsDir): each
 saves its rounds in it, and the one that holds the lock sends them all;
-when it quits, another takes over at its next map start. The data folder
+when it quits, another takes over at its next map start. (Two rounds of
+the same file name, from matches that started in the same second on the
+same map, are both kept: the second as NAME.2.json.) The data folder
 of OSP 0.9.2's ospstats.py can be used as it is (the same files and
 formats; its links.json, of OSP ids and cl_guids, is not read): stop
 ospstats.py first, or it keeps the lock and the server leaves the sending
