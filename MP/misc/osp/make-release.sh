@@ -12,7 +12,8 @@
 # an empty main/ for RtCW's pak files.
 #
 # It builds Linux i386 (make) and win32 (cross-make-mingw.sh, so MinGW's
-# i686-w64-mingw32 tools must be on the PATH) in OUT-DIR, from scratch and
+# i686-w64-mingw32 tools must be on the PATH) in OUT-DIR/iortcwosp-release-work
+# (emptied each run; a failed run leaves its logs there), from scratch and
 # without the git suffix on the version, with the Makefile's own settings
 # (none from the environment, and no Makefile.local), ships iortcwOSP's
 # binaries stripped (as "make copyfiles" installs them), and refuses to:
@@ -55,12 +56,29 @@ git diff --quiet HEAD -- || die "the checkout has changes: commit them first (gi
 [ ! -e Makefile.local ] || die "$MP/Makefile.local changes what the Makefile builds: move it away for a release"
 echo "iortcwOSP $VERSION ($DATE), from $(git log -1 --format='%h %s')"
 
-WORK=$OUT/work
-rm -rf "$WORK"
-mkdir -p "$WORK"
+# the work folder: only one this script made (its marker file there) is
+# emptied, never a folder of the user's that has the name. The marker stays
+# (an emptying cut short leaves the folder still the script's), and the
+# folder is made writable first (a run cut short just after the unzip
+# below may have left a read-only folder of the OSP zip's).
+WORK=$OUT/iortcwosp-release-work
+if [ -e "$WORK" ]; then
+	[ -f "$WORK/.make-release" ] || die "$WORK was not made by make-release.sh: move it away"
+	chmod -R u+rwx "$WORK"
+	find "$WORK" -mindepth 1 -maxdepth 1 ! -name .make-release -exec rm -rf {} +
+else
+	mkdir "$WORK"
+	touch "$WORK/.make-release"
+fi
+# no zips of an earlier run under this run's names if this one fails
+rm -f "$OUT/iortcwOSP-$VERSION-linux-i386.zip" "$OUT/iortcwOSP-$VERSION-win32.zip"
 
 # --- OSP's files, and the signatures of its client modules
 unzip -q "$OSPZIP" -d "$WORK/osp-zip"
+# unzip gives files and folders the zip's modes, which may be read-only or
+# unreadable: the script reads them, removes ospstats/ and takes files out
+# of osp/ (the packages get modes of their own)
+chmod -R u+rwX "$WORK/osp-zip"
 [ -d "$WORK/osp-zip/osp" ] || die "$1 has no osp/ folder at its top"
 rm -rf "$WORK/osp-zip/ospstats"
 # unzip makes a zip's symbolic links links, which cp -a keeps and zip follows:
