@@ -466,6 +466,11 @@ ifneq (,$(findstring "$(PLATFORM)", "linux" "gnu_kfreebsd" "kfreebsd-gnu" "gnu")
     endif
   endif
 
+  # iortcwOSP: the server's stats uploader (sv_ospcurl.c, in the dedicated
+  # server and the client) looks the site's name up in a thread of its own
+  OSPCURL_LIBS = $(THREAD_LIBS)
+  CLIENT_LIBS += $(OSPCURL_LIBS)
+
   ifeq ($(USE_MUMBLE),1)
     CLIENT_LIBS += -lrt
   endif

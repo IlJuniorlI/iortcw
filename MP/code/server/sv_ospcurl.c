@@ -3,10 +3,15 @@
 iortcwOSP: the HTTP requests of the stats uploader (sv_ospstats.c), with libcurl
 
 One POST at a time, through libcurl's multi interface, moved on from the
-server frame: the server never waits on the network (libcurl looks names
-up in a thread of its own, and the rest does not block). The request is
-the one ospstats.py makes: HTTP/1.1, the headers it sends, no proxy, no
-redirect followed, the certificate checked for https.
+server frame: the server never waits on the network. The site's name is
+looked up first in a thread of the uploader's own, which is left to end
+on its own when the request is given up (libcurl's own lookup thread is
+waited for when a request is dropped during the lookup, at a timeout or
+a map change: with a dead DNS server that stops the server for as long
+as the lookup takes), and libcurl is given the addresses found. The
+rest does not block. The request is the one ospstats.py makes: HTTP/1.1,
+the headers it sends, no proxy, no redirect followed, the certificate
+checked for https.
 
 Linux loads the system's libcurl when it is first needed (libcurl.so.4,
 as the client does for downloads), so the server needs no new library to
@@ -27,6 +32,14 @@ certificates).
 #include <signal.h>
 #endif
 #include "../curl-7.60.0/include/curl/curl.h"
+#ifdef _WIN32
+#include <process.h>		// (winsock2.h and ws2tcpip.h come with curl.h)
+#else
+#include <pthread.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netdb.h>
+#endif
 
 #ifdef _WIN32
 #define OC( f ) f
@@ -68,9 +81,198 @@ static char oc_why[256];		// why libcurl can't be used, once it was tried
 static char oc_version[128];
 static CURLM *oc_multi;
 static CURL *oc_easy;			// the POST under way
+static qboolean oc_added;		// oc_easy is in oc_multi (not while its host is looked up)
 static struct curl_slist *oc_headers;
+static struct curl_slist *oc_resolve;	// the addresses looked up, for CURLOPT_RESOLVE
 static char oc_error[CURL_ERROR_SIZE];
 static ospAnswer_t oc_answer;
+
+/*
+=============================================================================
+
+LOOKING UP THE SITE'S NAME
+
+In a thread that is never waited for: the request reads what it found once
+it is done, and when the request is given up first, the thread ends on its
+own later, and the last of the two frees the lookup.
+
+=============================================================================
+*/
+
+typedef struct {
+	char host[256];
+	char addrs[512];		// what was found, for CURLOPT_RESOLVE: "1.2.3.4,[2001:db8::1]"
+	int refs;				// the thread's and the request's
+	qboolean done;
+#ifdef _WIN32
+	CRITICAL_SECTION lock;
+#else
+	pthread_mutex_t lock;
+#endif
+} ocLookup_t;
+
+static ocLookup_t *oc_lookup;	// the lookup oc_easy waits for
+static char oc_host[256];
+static int oc_port;
+static unsigned oc_versionNum;	// the libcurl loaded, as 0xXXYYZZ
+static int oc_started;			// Sys_Milliseconds at the start of the request
+static int oc_timeout;			// its timeout, in ms
+
+static void OC_Lock( ocLookup_t *l ) {
+#ifdef _WIN32
+	EnterCriticalSection( &l->lock );
+#else
+	pthread_mutex_lock( &l->lock );
+#endif
+}
+
+static void OC_Unlock( ocLookup_t *l ) {
+#ifdef _WIN32
+	LeaveCriticalSection( &l->lock );
+#else
+	pthread_mutex_unlock( &l->lock );
+#endif
+}
+
+static void OC_Release( ocLookup_t *l ) {
+	int refs;
+
+	OC_Lock( l );
+	refs = --l->refs;
+	OC_Unlock( l );
+	if ( !refs ) {
+#ifdef _WIN32
+		DeleteCriticalSection( &l->lock );
+#else
+		pthread_mutex_destroy( &l->lock );
+#endif
+		free( l );
+	}
+}
+
+static void OC_LookUp( ocLookup_t *l ) {
+	struct addrinfo hints, *res, *ai;
+	char addrs[sizeof( l->addrs )], one[80];
+	int pass, len = 0;
+
+	addrs[0] = 0;
+	Com_Memset( &hints, 0, sizeof( hints ) );
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_socktype = SOCK_STREAM;
+	if ( getaddrinfo( l->host, NULL, &hints, &res ) == 0 ) {
+		// IPv4 first; IPv6 in brackets, as CURLOPT_RESOLVE takes them
+		for ( pass = 0; pass < 2; pass++ ) {
+			for ( ai = res; ai; ai = ai->ai_next ) {
+				int n;
+
+				if ( ai->ai_family != ( pass ? AF_INET6 : AF_INET )
+						|| getnameinfo( ai->ai_addr, ai->ai_addrlen, one, sizeof( one ), NULL, 0, NI_NUMERICHOST )
+						|| strchr( one, '%' ) ) {	// (a link-local address with its interface)
+					continue;
+				}
+				// (no Com_sprintf: it prints when it cuts, and this is not the main thread)
+				n = strlen( one );
+				if ( len + ( len ? 1 : 0 ) + ( pass ? 2 : 0 ) + n >= sizeof( addrs ) ) {
+					continue;
+				}
+				if ( len ) {
+					addrs[len++] = ',';
+				}
+				if ( pass ) {
+					addrs[len++] = '[';
+				}
+				memcpy( addrs + len, one, n );
+				len += n;
+				if ( pass ) {
+					addrs[len++] = ']';
+				}
+				addrs[len] = 0;
+			}
+		}
+		freeaddrinfo( res );
+	}
+	OC_Lock( l );
+	Q_strncpyz( l->addrs, addrs, sizeof( l->addrs ) );
+	l->done = qtrue;
+	OC_Unlock( l );
+	OC_Release( l );
+}
+
+#ifdef _WIN32
+static unsigned __stdcall OC_LookUpThread( void *l ) {
+	OC_LookUp( l );
+	return 0;
+}
+#else
+static void *OC_LookUpThread( void *l ) {
+	OC_LookUp( l );
+	return NULL;
+}
+#endif
+
+// starts looking host up (NULL when no thread could be started)
+static ocLookup_t *OC_StartLookUp( const char *host ) {
+	ocLookup_t *l = calloc( 1, sizeof( *l ) );
+	qboolean started;
+
+	if ( !l ) {
+		return NULL;
+	}
+	Q_strncpyz( l->host, host, sizeof( l->host ) );
+	l->refs = 2;
+#ifdef _WIN32
+	{
+		HANDLE h;
+
+		InitializeCriticalSection( &l->lock );
+		h = (HANDLE)_beginthreadex( NULL, 0, OC_LookUpThread, l, 0, NULL );
+		started = h != 0;
+		if ( started ) {
+			CloseHandle( h );
+		} else {
+			DeleteCriticalSection( &l->lock );
+		}
+	}
+#else
+	{
+		pthread_t t;
+		pthread_attr_t attr;
+		sigset_t all, old;
+
+		pthread_mutex_init( &l->lock, NULL );
+		pthread_attr_init( &attr );
+		pthread_attr_setdetachstate( &attr, PTHREAD_CREATE_DETACHED );
+		// the thread takes no signals: the server's handlers are for its own
+		sigfillset( &all );
+		pthread_sigmask( SIG_SETMASK, &all, &old );
+		started = pthread_create( &t, &attr, OC_LookUpThread, l ) == 0;
+		pthread_sigmask( SIG_SETMASK, &old, NULL );
+		pthread_attr_destroy( &attr );
+		if ( !started ) {
+			pthread_mutex_destroy( &l->lock );
+		}
+	}
+#endif
+	if ( !started ) {
+		free( l );
+		return NULL;
+	}
+	return l;
+}
+
+// whether host is an address, which needs no lookup
+static qboolean OC_Numeric( const char *host ) {
+	struct addrinfo hints, *res;
+
+	Com_Memset( &hints, 0, sizeof( hints ) );
+	hints.ai_family = AF_UNSPEC;
+	hints.ai_flags = AI_NUMERICHOST;
+	if ( getaddrinfo( host, NULL, &hints, &res ) ) {
+		return qfalse;
+	}
+	freeaddrinfo( res );
+	return qtrue;
+}
 
 /*
 ==================
@@ -129,12 +331,9 @@ qboolean SV_OspCurlLoad( void ) {
 		return qfalse;
 	}
 	info = OC( curl_version_info )( CURLVERSION_NOW );
+	oc_versionNum = info->version_num;
 	Com_sprintf( oc_version, sizeof( oc_version ), "libcurl %s%s%s", info->version,
 		info->ssl_version ? ", " : " (no TLS: https can't be used)", info->ssl_version ? info->ssl_version : "" );
-	if ( !( info->features & CURL_VERSION_ASYNCHDNS ) ) {
-		Com_Printf( S_COLOR_YELLOW "ospstats: %s looks names up without a thread of its own: the server waits "
-			"while it looks up the stats site's\n", oc_version );
-	}
 	oc_multi = OC( curl_multi_init )();
 	if ( !oc_multi ) {
 		Q_strncpyz( oc_why, "libcurl could not start", sizeof( oc_why ) );
@@ -193,8 +392,15 @@ static size_t SV_OspCurlHeader( char *data, size_t size, size_t n, void *unused 
 }
 
 static void SV_OspCurlEnd( void ) {
+	if ( oc_lookup ) {
+		OC_Release( oc_lookup );		// a lookup under way ends on its own
+		oc_lookup = NULL;
+	}
 	if ( oc_easy ) {
-		OC( curl_multi_remove_handle )( oc_multi, oc_easy );
+		if ( oc_added ) {
+			OC( curl_multi_remove_handle )( oc_multi, oc_easy );
+			oc_added = qfalse;
+		}
 		OC( curl_easy_cleanup )( oc_easy );
 		oc_easy = NULL;
 	}
@@ -202,6 +408,26 @@ static void SV_OspCurlEnd( void ) {
 		OC( curl_slist_free_all )( oc_headers );
 		oc_headers = NULL;
 	}
+	if ( oc_resolve ) {
+		OC( curl_slist_free_all )( oc_resolve );
+		oc_resolve = NULL;
+	}
+}
+
+// the request, its host looked up (or needing none), goes to libcurl
+static qboolean SV_OspCurlQueue( void ) {
+	if ( OC( curl_multi_add_handle )( oc_multi, oc_easy ) != CURLM_OK ) {
+		return qfalse;
+	}
+	oc_added = qtrue;
+	return qtrue;
+}
+
+// the request ends without an answer, why in error
+static void SV_OspCurlFail( ospAnswer_t *a, const char *error ) {
+	Q_strncpyz( oc_answer.error, error, sizeof( oc_answer.error ) );
+	SV_OspCurlEnd();
+	*a = oc_answer;
 }
 
 // list with s added (unchanged, and *ok qfalse, when it can't be)
@@ -223,12 +449,13 @@ static struct curl_slist *SV_OspCurlAdd( struct curl_slist *list, const char *s,
 ==================
 SV_OspCurlStart
 
-Starts a POST of body (len bytes) to url, with ospstats' headers: whether
-it started (why not in err). The key goes in the x-api-key header only.
+Starts a POST of body (len bytes) to url (whose host and port these are),
+with ospstats' headers: whether it started (why not in err). The key goes
+in the x-api-key header only.
 ==================
 */
-qboolean SV_OspCurlStart( const char *url, const char *matchId, const char *key, const char *body, int len,
-	int timeout, char *err, int errSize ) {
+qboolean SV_OspCurlStart( const char *url, const char *host, int port, const char *matchId, const char *key,
+	const char *body, int len, int timeout, char *err, int errSize ) {
 	static const char *fixed[] = {
 		"Content-Type: text/plain",
 		"Expect:",			// no "Expect: 100-continue": the body goes with the request, as ospstats sends it
@@ -286,14 +513,26 @@ qboolean SV_OspCurlStart( const char *url, const char *matchId, const char *key,
 	OC( curl_easy_setopt )( e, CURLOPT_WRITEFUNCTION, SV_OspCurlBody );
 	OC( curl_easy_setopt )( e, CURLOPT_HEADERFUNCTION, SV_OspCurlHeader );
 	OC( curl_easy_setopt )( e, CURLOPT_ERRORBUFFER, oc_error );
-	if ( OC( curl_multi_add_handle )( oc_multi, e ) != CURLM_OK ) {
-		OC( curl_slist_free_all )( list );
-		OC( curl_easy_cleanup )( e );
+	oc_easy = e;
+	oc_headers = list;
+	oc_started = Sys_Milliseconds();
+	oc_timeout = timeout * 1000;
+
+	// a name is looked up first (an address, or a lookup that can't be
+	// started, is left to libcurl)
+	Q_strncpyz( oc_host, host, sizeof( oc_host ) );
+	oc_port = port;
+	if ( !OC_Numeric( oc_host ) ) {
+		oc_lookup = OC_StartLookUp( oc_host );
+		if ( oc_lookup ) {
+			return qtrue;
+		}
+	}
+	if ( !SV_OspCurlQueue() ) {
+		SV_OspCurlEnd();
 		Q_strncpyz( err, "libcurl could not start the request", errSize );
 		return qfalse;
 	}
-	oc_easy = e;
-	oc_headers = list;
 	return qtrue;
 }
 
@@ -311,6 +550,61 @@ qboolean SV_OspCurlPoll( ospAnswer_t *a ) {
 
 	if ( !oc_easy ) {
 		return qfalse;
+	}
+	if ( oc_lookup ) {
+		char addrs[sizeof( oc_lookup->addrs )], entry[sizeof( oc_host ) + sizeof( addrs ) + 16];
+		int spent = Sys_Milliseconds() - oc_started;
+		qboolean done, ok = qtrue;
+
+		OC_Lock( oc_lookup );
+		done = oc_lookup->done;
+		Q_strncpyz( addrs, oc_lookup->addrs, sizeof( addrs ) );
+		OC_Unlock( oc_lookup );
+		if ( !done ) {
+			if ( spent >= oc_timeout ) {
+				SV_OspCurlFail( a, va( "Resolving timed out after %d milliseconds", spent ) );
+				return qtrue;
+			}
+			return qfalse;
+		}
+		OC_Release( oc_lookup );
+		oc_lookup = NULL;
+		if ( !addrs[0] ) {
+			SV_OspCurlFail( a, va( "Could not resolve host: %s", oc_host ) );
+			return qtrue;
+		}
+		// libcurl before 7.59 takes one address (an entry of more, not at
+		// all), and before 7.57 without brackets
+		if ( oc_versionNum < 0x073b00 ) {
+			char *comma = strchr( addrs, ',' );
+
+			if ( comma ) {
+				*comma = 0;
+			}
+			if ( addrs[0] == '[' && oc_versionNum < 0x073900 ) {
+				size_t n = strlen( addrs );
+
+				memmove( addrs, addrs + 1, n - 2 );
+				addrs[n - 2] = 0;
+			}
+		}
+		// libcurl takes these, not its own lookup: an older entry for the
+		// host is dropped first (one given this way never expires)
+		Com_sprintf( entry, sizeof( entry ), "-%s:%d", oc_host, oc_port );
+		oc_resolve = SV_OspCurlAdd( NULL, entry, &ok );
+		Com_sprintf( entry, sizeof( entry ), "%s:%d:%s", oc_host, oc_port, addrs );
+		oc_resolve = SV_OspCurlAdd( oc_resolve, entry, &ok );
+		if ( !ok ) {
+			SV_OspCurlFail( a, "out of memory" );
+			return qtrue;
+		}
+		OC( curl_easy_setopt )( oc_easy, CURLOPT_RESOLVE, oc_resolve );
+		// what is left of the time, for the rest
+		OC( curl_easy_setopt )( oc_easy, CURLOPT_TIMEOUT_MS, (long)( oc_timeout - spent > 1000 ? oc_timeout - spent : 1000 ) );
+		if ( !SV_OspCurlQueue() ) {
+			SV_OspCurlFail( a, "libcurl could not start the request" );
+			return qtrue;
+		}
 	}
 	OC( curl_multi_perform )( oc_multi, &running );
 	while ( ( m = OC( curl_multi_info_read )( oc_multi, &left ) ) != NULL ) {

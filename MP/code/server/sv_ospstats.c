@@ -3568,6 +3568,7 @@ static qboolean os_fixed;
 static char os_dir[MAX_OSPATH];					// the data folder
 static char os_url[MAX_CVAR_VALUE_STRING];		// where rounds are sent
 static char os_urlHost[MAX_CVAR_VALUE_STRING];	// its host
+static int os_urlPort;							// and port
 static char os_urlWhy[128];						// what is wrong with it ("" nothing)
 static char os_keyFile[MAX_OSPATH];				// the API key's file
 static char os_fixedCvars[3][MAX_CVAR_VALUE_STRING];	// their cvars then
@@ -3815,10 +3816,11 @@ static qboolean OS_InGameFolder( const char *path, char *which, int size ) {
 OS_CheckUrl
 
 ospstats' check_api_url: an https address with a host (http only to this
-machine: the key is sent with it). host gets the host, why what is wrong.
+machine: the key is sent with it). host and port get its host and port
+(the scheme's when it gives none), why what is wrong.
 ==================
 */
-static qboolean OS_CheckUrl( const char *url, char *host, int hostSize, char *why, int whySize ) {
+static qboolean OS_CheckUrl( const char *url, char *host, int hostSize, int *port, char *why, int whySize ) {
 	const char *p, *end, *h, *hEnd;
 	qboolean https;
 	int i;
@@ -3838,9 +3840,11 @@ static qboolean OS_CheckUrl( const char *url, char *host, int hostSize, char *wh
 	if ( !Q_stricmpn( url, "https://", 8 ) ) {
 		https = qtrue;
 		p = url + 8;
+		*port = 443;
 	} else if ( !Q_stricmpn( url, "http://", 7 ) ) {
 		https = qfalse;
 		p = url + 7;
+		*port = 80;
 	} else {
 		Q_strncpyz( why, "must be an https:// address", whySize );
 		return qfalse;
@@ -3868,17 +3872,21 @@ static qboolean OS_CheckUrl( const char *url, char *host, int hostSize, char *wh
 		p = hEnd;
 	}
 	if ( p < end ) {
-		int port = 0, digits = 0;
+		int n = 0;
 
 		if ( *p != ':' ) {
 			Q_strncpyz( why, "is not a valid address", whySize );
 			return qfalse;
 		}
-		for ( p++; p < end; p++, digits++ ) {
-			if ( !OS_IsDigit( *p ) || ( port = port * 10 + *p - '0' ) > 65535 ) {
-				Q_strncpyz( why, "is not a valid address", whySize );
-				return qfalse;
+		// (":" with no number: the scheme's port, as libcurl takes it)
+		if ( p + 1 < end ) {
+			for ( p++; p < end; p++ ) {
+				if ( !OS_IsDigit( *p ) || ( n = n * 10 + *p - '0' ) > 65535 ) {
+					Q_strncpyz( why, "is not a valid address", whySize );
+					return qfalse;
+				}
 			}
+			*port = n;
 		}
 	}
 	if ( hEnd == h ) {
@@ -3955,7 +3963,7 @@ static void OS_FixPaths( void ) {
 	}
 	OS_ResolvePaths( os_dir, sizeof( os_dir ), os_keyFile, sizeof( os_keyFile ) );
 	Q_strncpyz( os_url, sv_ospStatsUrl->string[0] ? sv_ospStatsUrl->string : OS_DEFAULT_URL, sizeof( os_url ) );
-	OS_CheckUrl( os_url, os_urlHost, sizeof( os_urlHost ), os_urlWhy, sizeof( os_urlWhy ) );
+	OS_CheckUrl( os_url, os_urlHost, sizeof( os_urlHost ), &os_urlPort, os_urlWhy, sizeof( os_urlWhy ) );
 }
 
 /*
@@ -4667,7 +4675,8 @@ static void OS_SendNext( void ) {
 		}
 		b64 = OS_Base64( body, len, &b64len );
 		free( body );
-		if ( !SV_OspCurlStart( os_url, matchId, key, b64, b64len, os_live.s.timeout, why, sizeof( why ) ) ) {
+		if ( !SV_OspCurlStart( os_url, os_urlHost, os_urlPort, matchId, key, b64, b64len, os_live.s.timeout,
+				why, sizeof( why ) ) ) {
 			free( b64 );
 			os_waitUntil = now + 60 * os_live.s.retryMinutes;
 			os_stateChanged = qtrue;

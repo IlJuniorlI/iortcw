@@ -556,8 +556,8 @@ qboolean SV_OspCurlLoad( void );
 const char *SV_OspCurlWhy( void );
 const char *SV_OspCurlVersion( void );
 qboolean SV_OspCurlBusy( void );
-qboolean SV_OspCurlStart( const char *url, const char *matchId, const char *key, const char *body, int len,
-	int timeout, char *err, int errSize );
+qboolean SV_OspCurlStart( const char *url, const char *host, int port, const char *matchId, const char *key,
+	const char *body, int len, int timeout, char *err, int errSize );
 qboolean SV_OspCurlPoll( ospAnswer_t *a );
 void SV_OspCurlStop( void );
 
