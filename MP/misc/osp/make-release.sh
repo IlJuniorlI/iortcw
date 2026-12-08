@@ -8,7 +8,8 @@
 # MP/iortcwosp-version.mk. Each holds the client, the dedicated server and the
 # renderers (and the DLLs they need on Windows), OSP's osp/ folder from the
 # OSP zip (without its ospstats/: the server has the uploader built in),
-# iortcwOSP's server config, start script, README and licence. No RtCW data.
+# iortcwOSP's server config, start script, README and licence. No RtCW data:
+# an empty main/ for RtCW's pak files.
 #
 # It builds Linux i386 (make) and win32 (cross-make-mingw.sh, so MinGW's
 # i686-w64-mingw32 tools must be on the PATH) in OUT-DIR, from scratch and
@@ -107,6 +108,8 @@ stage() {	# stage <dir> <eol: lf|crlf> <osp server module to leave out> <files..
 	local dir=$1 eol=$2 other=$3 f
 	shift 3
 	mkdir -p "$dir"
+	# an empty main/, for RtCW's pak files, which the zip can't carry
+	mkdir "$dir/main"
 	cp -a "$WORK/osp-zip/osp" "$dir/osp"
 	rm -f "$dir/osp/$other"
 	for f in "$@"; do
@@ -123,7 +126,7 @@ stage() {	# stage <dir> <eol: lf|crlf> <osp server module to leave out> <files..
 	for f in "$dir"/* "$dir/osp/iortcwosp-server.cfg"; do
 		[ -d "$f" ] || touch -d "$DATE 12:00" "$f"
 	done
-	touch -d "$DATE 12:00" "$dir/osp"
+	touch -d "$DATE 12:00" "$dir/osp" "$dir/main"
 	# no write access but the owner's (unzip applies these modes as they are)
 	find "$dir" -type d -exec chmod 755 {} +
 	find "$dir" -type f -exec chmod 644 {} +

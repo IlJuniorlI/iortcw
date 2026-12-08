@@ -22,6 +22,7 @@ Source: https://github.com/IlJuniorlI/iortcw (branch osp)
     iortcwOSPded.x86 / .x86.exe     the dedicated server
     renderer_mp_*                   the client's renderers
     SDL2.dll, OpenAL32.dll          (Windows) the libraries the game uses
+    main/                           empty: RtCW's pak files go here (2.)
     osp/                            OSP 0.9.3: its modules, pk3 files,
                                     sample configs and docs (osp/README.txt)
     osp/iortcwosp-server.cfg        the server config the start scripts run
@@ -34,11 +35,13 @@ There is no RtCW game data in it.
 2. Installing
 -------------
 
-Unzip it into a folder of RtCW 1.41 multiplayer data: an RtCW install
-patched to 1.41, or the Steam or GOG version. That folder then holds main/
-(RtCW's pak files, mp_pak0.pk3 to mp_pak5.pk3, mp_bin.pk3 and the
-mp_pakmaps), osp/ and the iortcwOSP files side by side. Or unzip it into a
-folder of its own and copy RtCW's main/ folder (its pk3 files) into it.
+The zip holds no RtCW data: its main/ folder is empty, for RtCW 1.41's
+multiplayer pak files (mp_pak0.pk3 to mp_pak5.pk3, mp_bin.pk3 and the
+mp_pakmaps), which come from your own RtCW: an install patched to 1.41, or
+the Steam or GOG version. Either unzip it into that RtCW folder, so its
+main/ (Main/ on Windows) holds them already and osp/ and the iortcwOSP
+files sit beside it, or unzip it into a folder of its own and copy the pk3
+files from RtCW's main/ folder into the zip's main/.
 
 iortcwOSP keeps its settings, downloads and logs in a home folder of its
 own, so it can sit next to RtCW or iortcw without sharing theirs:
