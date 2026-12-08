@@ -7,8 +7,9 @@ make
 
 The default is 32-bit x86 (also on a 64-bit x86 system: OSP's game modules are
 32-bit only, and an engine loads only modules built for its own architecture).
-The 32-bit build needs gcc's 32-bit support (gcc-multilib). To build for another
-architecture use, for example:
+The 32-bit build needs gcc's and g++'s 32-bit support (on Debian or Ubuntu
+gcc-multilib and g++-multilib: the client's splines code is C++). To build for
+another architecture use, for example:
 ARCH=x86_64 make
 
 To cross-compile for Windows (32-bit), use the provided script:
