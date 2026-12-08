@@ -2,8 +2,11 @@
 # change both on every version bump.
 #
 # The build compiles them into the engine: the "version" cvar (in
-# serverinfo), the console and "iortcwOSP -v" show
+# serverinfo) and the console's first line at startup show
 #   iortcwOSP <IORTCWOSP_VERSION> <platform> <IORTCWOSP_DATE>
+# and "iortcwOSP.x86 -v" (iortcwOSPded.x86 -v)
+#   iortcwOSP <IORTCWOSP_VERSION> client (<IORTCWOSP_DATE>)
+#   iortcwOSP <IORTCWOSP_VERSION> dedicated server (<IORTCWOSP_DATE>)
 # and every binary of a release says the same date, whatever day it was
 # compiled. A build from a git checkout adds the commit to the version
 # (1.0_GIT_<commit>-<commit date>) unless it is made with GIT_REV= (the
