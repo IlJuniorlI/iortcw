@@ -2063,11 +2063,12 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 	free( msg );
 
 	if ( !good ) {
-		Com_Printf( S_COLOR_YELLOW "%s in %s: its signature is wrong, so it is not loaded\n",
+		Com_Printf( S_COLOR_YELLOW "%s in %s: its signature doesn't match it, so it is not loaded\n",
 			filename, search->pack->pakFilename );
 		FS_FreeFile( data );
-		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "has a wrong iortcwOSP signature (it was "
-			"changed after it was signed), so iortcwOSP does not run it" );
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "has an iortcwOSP signature that doesn't "
+			"match it (it was changed after it was signed, or signed with another key), so iortcwOSP "
+			"does not run it" );
 		return qfalse;
 	}
 
