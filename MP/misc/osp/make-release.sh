@@ -60,6 +60,10 @@ mkdir -p "$WORK"
 unzip -q "$OSPZIP" -d "$WORK/osp-zip"
 [ -d "$WORK/osp-zip/osp" ] || die "$1 has no osp/ folder at its top"
 rm -rf "$WORK/osp-zip/ospstats"
+# unzip makes a zip's symbolic links links, which cp -a keeps and zip follows:
+# the release would carry whatever file on this machine one names
+links=$(cd "$WORK/osp-zip" && find . -type l | sed 's|^\./||' | LC_ALL=C sort)
+[ -z "$links" ] || die "$1 holds $(printf '%s\n' "$links" | wc -l) symbolic link(s), not packaged: $(printf '%s\n' "$links" | head -5 | tr '\n' ' ')"
 for f in "$WORK/osp-zip"/*; do
 	[ "$(basename "$f")" = osp ] || die "$1 holds $(basename "$f") next to osp/: not packaged without a look"
 done
