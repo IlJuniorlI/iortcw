@@ -86,7 +86,9 @@ the game says why, for example:
     "... is not signed for iortcwOSP (the pak has no iortcwosp.sig), ..."
 The server runs an OSP that isn't OSP's release for iortcwOSP: tell its
 admin. (When OSP's ui isn't trusted, the menus are RtCW's own, from main,
-so the message can be shown.)
+so the message can be shown.) On a server with sv_pure 0, and in demos,
+your own pk3 files count: when the first one holding a cgame isn't
+trusted, the game folder's other pk3 files are looked in for one that is.
 
 
 4. Running a server

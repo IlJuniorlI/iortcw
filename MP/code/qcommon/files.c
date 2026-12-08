@@ -1574,6 +1574,11 @@ const char *FS_ModuleRefusal( void ) {
 	return fs_moduleRefusal;
 }
 
+// the game folder a search path is in
+static const char *FS_SearchGameName( const searchpath_t *search ) {
+	return search->pack ? search->pack->pakGamename : search->dir->gamedir;
+}
+
 /*
 =================
 FS_RefuseUnloadedDll
@@ -1608,6 +1613,9 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 	pack_t *pack;
 	char dllName[MAX_OSPATH], qvmName[MAX_OSPATH];
 	char *netpath;
+	// iortcwOSP: a cgame turned down with no pure server, and why
+	searchpath_t *refused = NULL;
+	char refusal[MAX_STRING_CHARS];
 
 	if(!fs_searchpaths)
 		Com_Error(ERR_FATAL, "Filesystem call made without initialization");
@@ -1628,6 +1636,11 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
         
 	while(search)
 	{
+		// iortcwOSP: the rest of the folder that held a cgame that isn't
+		// trusted has no trusted one either
+		if(refused && Q_stricmp(FS_SearchGameName(search), FS_SearchGameName(refused)))
+			break;
+
 		if(search->dir && (unpure || !Q_stricmp(name, "qagame")))
 		{
 			dir = search->dir;
@@ -1720,8 +1733,20 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 					// show why.
 					if (!whitelisted && !Q_stricmp(name, "cgame"))
 					{
-						*startSearch = search;
-						return FS_VM_REFUSED;
+						// A pure server's paks are the server's choice, and
+						// the first is the one; with none (sv_pure 0, a
+						// demo) the folder's other paks may hold a trusted
+						// one, so the first refusal stands only if none does
+						if (fs_numServerPaks)
+						{
+							*startSearch = search;
+							return FS_VM_REFUSED;
+						}
+						if (!refused)
+						{
+							refused = search;
+							Q_strncpyz(refusal, fs_moduleRefusal, sizeof(refusal));
+						}
 					}
 				}
 
@@ -1735,6 +1760,7 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 					Com_Printf( "Loading %s dll from %s\n", name, pack->pakFilename );
 					Q_strncpyz(found, netpath, foundlen);
 					*startSearch = search;
+					fs_moduleRefusal[0] = 0;
 
 					return VMI_NATIVE;
 				}
@@ -1743,6 +1769,13 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 		}
 		
 		search = search->next;
+	}
+
+	if(refused)
+	{
+		Q_strncpyz(fs_moduleRefusal, refusal, sizeof(fs_moduleRefusal));
+		*startSearch = refused;
+		return FS_VM_REFUSED;
 	}
 
 	return -1;

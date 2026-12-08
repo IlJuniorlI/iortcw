@@ -666,8 +666,8 @@ vm_t *VM_Create( const char *module, intptr_t (*systemCalls)(intptr_t *),
 		}
 		else if ( retval == FS_VM_REFUSED )
 		{
-			// iortcwOSP: found where it is looked for first, and not trusted:
-			// not swapped for one from another place
+			// iortcwOSP: turned down (FS_ModuleRefusal says why): not swapped for
+			// one from another place
 			break;
 		}
 		else if ( pureServer && pureVM )

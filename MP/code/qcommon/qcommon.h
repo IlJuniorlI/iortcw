@@ -725,10 +725,11 @@ qboolean FS_FileExists( const char *file );
 qboolean FS_CreatePath (char *OSPath);
 
 int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, qboolean unpure, int enableQvm);
-// iortcwOSP: FS_FindVM found the module in a pak that it doesn't trust (a cgame
-// whose signature check failed), or FS_RefuseUnloadedDll turned down a cgame
-// from a pak that the system couldn't load: no other is to be tried;
-// FS_ModuleRefusal says why
+// iortcwOSP: FS_FindVM turned down a cgame from a pak (one whose signature
+// check failed, or a known pak's that couldn't be extracted; with no pure
+// server, only when the rest of that game folder held no trusted one), or
+// FS_RefuseUnloadedDll turned down a cgame dll from a pak that the system
+// then couldn't load: no other is to be tried; FS_ModuleRefusal says why
 #define FS_VM_REFUSED	-2
 const char *FS_ModuleRefusal( void );
 qboolean FS_RefuseUnloadedDll( void *startSearch, const char *name, const char *dllPath );

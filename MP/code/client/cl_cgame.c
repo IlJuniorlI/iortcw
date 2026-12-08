@@ -1313,7 +1313,8 @@ void CL_InitCGame( void ) {
 	if ( !cgvm ) {
 		// iortcwOSP: a cgame that wasn't trusted says why
 		if ( FS_ModuleRefusal()[0] ) {
-			Com_Error( ERR_DROP, "%s: this server can't be joined", FS_ModuleRefusal() );
+			Com_Error( ERR_DROP, "%s: this %s", FS_ModuleRefusal(),
+				clc.demoplaying ? "demo can't be played" : "server can't be joined" );
 		}
 		Com_Error( ERR_DROP, "VM_Create on cgame failed" );
 	}
