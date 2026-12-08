@@ -1206,7 +1206,10 @@ static int CG_CalcViewValues( void ) {
 
 		t = cg.time - cg.predictedErrorTime;
 		f = ( cg_errorDecay.value - t ) / cg_errorDecay.value;
-		if ( f > 0 && f < 1 ) {
+		// an error is timed from cg.oldTime, which is cg.time when the
+		// client clock held still this frame (after a clock adjustment or
+		// a cl_timeNudge change): t is 0 then, and the whole error shows
+		if ( f > 0 && f <= 1 ) {
 			VectorMA( cg.refdef.vieworg, f, cg.predictedError, cg.refdef.vieworg );
 		} else {
 			cg.predictedErrorTime = 0;
