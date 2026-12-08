@@ -641,6 +641,70 @@ static void CG_SmoothViewOffset( const smoothStep_t *step, int cmdTime ) {
 
 /*
 =================
+CG_CheckPredictionError
+
+The prediction has reached the time the last frame's ended at: if it put
+the player elsewhere than that frame showed (oldPlayerState), the server
+moved them in a way the client didn't predict, so start blending the view
+across the difference (cg_errorDecay) instead of jumping
+=================
+*/
+static void CG_CheckPredictionError( const playerState_t *oldPlayerState ) {
+	vec3_t delta;
+	float len;
+
+	if ( cg.predictedPlayerState.eFlags & EF_MG42_ACTIVE ) {
+		// no prediction errors here, we're locked in place
+		VectorClear( cg.predictedError );
+	} else if ( cg.thisFrameTeleport ) {
+		// a teleport will not cause an error decay
+		VectorClear( cg.predictedError );
+		if ( cg_showmiss.integer ) {
+			CG_Printf( "PredictionTeleport\n" );
+		}
+		cg.thisFrameTeleport = qfalse;
+	} else {
+		vec3_t adjusted, new_angles;
+
+		CG_AdjustPositionForMover( cg.predictedPlayerState.origin,
+			cg.predictedPlayerState.groundEntityNum, cg.physicsTime, cg.oldTime, adjusted,
+			cg.predictedPlayerState.viewangles, new_angles );
+
+		if ( cg_showmiss.integer ) {
+			if ( !VectorCompare( oldPlayerState->origin, adjusted ) ) {
+				CG_Printf( "prediction error\n" );
+			}
+		}
+		VectorSubtract( oldPlayerState->origin, adjusted, delta );
+		len = VectorLength( delta );
+		if ( len > 0.1 ) {
+			if ( cg_showmiss.integer ) {
+				CG_Printf( "Prediction miss: %f\n", len );
+			}
+			if ( cg_errorDecay.integer ) {
+				int t;
+				float f;
+
+				t = cg.time - cg.predictedErrorTime;
+				f = ( cg_errorDecay.value - t ) / cg_errorDecay.value;
+				if ( f < 0 ) {
+					f = 0;
+				}
+				if ( f > 0 && cg_showmiss.integer ) {
+					CG_Printf( "Double prediction decay: %f\n", f );
+				}
+				VectorScale( cg.predictedError, f, cg.predictedError );
+			} else {
+				VectorClear( cg.predictedError );
+			}
+			VectorAdd( delta, cg.predictedError, cg.predictedError );
+			cg.predictedErrorTime = cg.oldTime;
+		}
+	}
+}
+
+/*
+=================
 CG_PredictPlayerState
 
 Generates cg.predictedPlayerState for the current cg.time
@@ -672,7 +736,6 @@ void CG_PredictPlayerState( void ) {
 	qboolean moved, latestRan;
 	usercmd_t oldestCmd;
 	usercmd_t latestCmd;
-	vec3_t deltaAngles = { 0 };
 	qboolean smooth;
 	smoothStep_t step;
 
@@ -838,57 +901,7 @@ void CG_PredictPlayerState( void ) {
 		// to predict several commands to get to the point
 		// we want to compare
 		if ( cg.predictedPlayerState.commandTime == oldPlayerState.commandTime ) {
-			vec3_t delta;
-			float len;
-
-			if ( cg_pmove.ps->eFlags & EF_MG42_ACTIVE ) {
-				// no prediction errors here, we're locked in place
-				VectorClear( cg.predictedError );
-			} else if ( cg.thisFrameTeleport )   {
-				// a teleport will not cause an error decay
-				VectorClear( cg.predictedError );
-				if ( cg_showmiss.integer ) {
-					CG_Printf( "PredictionTeleport\n" );
-				}
-				cg.thisFrameTeleport = qfalse;
-			} else {
-				vec3_t adjusted, new_angles;
-				CG_AdjustPositionForMover( cg.predictedPlayerState.origin,
-				cg.predictedPlayerState.groundEntityNum, cg.physicsTime, cg.oldTime, adjusted, cg.predictedPlayerState.viewangles, new_angles);
-				// RF, add the deltaAngles (fixes jittery view while riding trains)
-				cg.predictedPlayerState.delta_angles[YAW] += ANGLE2SHORT( deltaAngles[YAW] );
-
-				if ( cg_showmiss.integer ) {
-					if ( !VectorCompare( oldPlayerState.origin, adjusted ) ) {
-						CG_Printf( "prediction error\n" );
-					}
-				}
-				VectorSubtract( oldPlayerState.origin, adjusted, delta );
-				len = VectorLength( delta );
-				if ( len > 0.1 ) {
-					if ( cg_showmiss.integer ) {
-						CG_Printf( "Prediction miss: %f\n", len );
-					}
-					if ( cg_errorDecay.integer ) {
-						int t;
-						float f;
-
-						t = cg.time - cg.predictedErrorTime;
-						f = ( cg_errorDecay.value - t ) / cg_errorDecay.value;
-						if ( f < 0 ) {
-							f = 0;
-						}
-						if ( f > 0 && cg_showmiss.integer ) {
-							CG_Printf( "Double prediction decay: %f\n", f );
-						}
-						VectorScale( cg.predictedError, f, cg.predictedError );
-					} else {
-						VectorClear( cg.predictedError );
-					}
-					VectorAdd( delta, cg.predictedError, cg.predictedError );
-					cg.predictedErrorTime = cg.oldTime;
-				}
-			}
+			CG_CheckPredictionError( &oldPlayerState );
 		}
 
 		// don't predict gauntlet firing, which is only supposed to happen
@@ -959,9 +972,13 @@ void CG_PredictPlayerState( void ) {
 			CG_Printf( "not moved\n" );
 		}
 		// the snapshot has already run the newest command's step: blend
-		// from the step before it as the frame that predicted it did
-		if ( cg_lastSmoothStep.stepTime == step.stepTime
-			 && !cg.thisFrameTeleport && !cg.nextFrameTeleport ) {
+		// from the step before it as the frame that predicted it did, but
+		// not across a teleport. The comparison below ends
+		// thisFrameTeleport, so forget that step for this step's later
+		// frames too.
+		if ( cg.thisFrameTeleport || cg.nextFrameTeleport ) {
+			cg_lastSmoothStep.valid = qfalse;
+		} else if ( cg_lastSmoothStep.stepTime == step.stepTime ) {
 			step = cg_lastSmoothStep;
 		}
 	} else {
@@ -978,6 +995,20 @@ void CG_PredictPlayerState( void ) {
 
 	if ( smooth ) {
 		CG_SmoothViewOffset( &step, latestCmd.serverTime );
+	}
+
+	// the loop compares only before running a command past the time the
+	// last frame's prediction ended at, so a prediction that ends right at
+	// that time was never compared: compare it here. That is every frame
+	// that predicts no command or whose newest command has the last
+	// frame's time (after the client clock held still: a command has the
+	// time of the frame before) and, with pmove_fixed, every frame whose
+	// newest command ends in the same step as the last frame's (half the
+	// frames at 250 fps, most above). Without this, a move only the server
+	// made (a push, knockback) would show at once, unreported, and the
+	// next frame would compare against it and find nothing.
+	if ( cg.predictedPlayerState.commandTime == oldPlayerState.commandTime ) {
+		CG_CheckPredictionError( &oldPlayerState );
 	}
 
 	// adjust for the movement of the groundentity
