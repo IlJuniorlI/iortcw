@@ -226,8 +226,12 @@ The server reads them at every map start, so a change takes effect at the
 next map or map_restart. sv_ospStatsDir, sv_ospStatsKeyFile and
 sv_ospStatsUrl are fixed when the server loads its first map, so no one
 who changes cvars later (by rcon, say) can send the key elsewhere: change
-them in the config, and start the server again. An invalid setting is
-said in the console, and rounds are then not saved until it is fixed.
+them in the config, and start the server again. Set them with set, not
+seta: one set with seta is kept in the server's wolfconfig_server.cfg and
+would be used at every start, whoever set it, so the server then saves
+no rounds until its seta line is taken out of that file. An invalid
+setting is said in the console, and rounds are then not saved until it
+is fixed.
 
 5.4 The API key
 

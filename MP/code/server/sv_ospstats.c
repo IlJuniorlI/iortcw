@@ -3603,7 +3603,27 @@ The settings rounds are built and filtered with, from the cvars; qfalse
 */
 static qboolean OS_ReadSettings( osSettings_t *s ) {
 	const char *p, *e;
+	cvar_t *fixed[3];
 	int i;
+
+	// the data folder, the site's address and the key's file, set with
+	// seta, are kept in the config the server writes when it quits, and are
+	// used again at every start, whoever set them (rcon, say): the key could
+	// then be sent elsewhere at the next start
+	fixed[0] = sv_ospStatsDir;
+	fixed[1] = sv_ospStatsUrl;
+	fixed[2] = sv_ospStatsKeyFile;
+	for ( i = 0; i < ARRAY_LEN( fixed ); i++ ) {
+		if ( fixed[i]->flags & CVAR_ARCHIVE ) {
+			const char *game = Cvar_VariableString( "fs_game" );
+
+			Com_Printf( S_COLOR_YELLOW "ospstats: %s was set with seta, so the server keeps it in %s and would use "
+				"it at every start, whoever set it. Set it with set in the server's config, and take its seta line "
+				"out of that file while the server is stopped\n", fixed[i]->name,
+				FS_BuildOSPath( Cvar_VariableString( "fs_homepath" ), game[0] ? game : BASEGAME, Q3CONFIG_CFG ) );
+			return qfalse;
+		}
+	}
 
 	Com_Memset( s, 0, sizeof( *s ) );
 	Q_strncpyz( s->serverName, sv_ospStatsServerName->string, sizeof( s->serverName ) );
