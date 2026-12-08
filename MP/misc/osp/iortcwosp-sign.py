@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Sign the native game modules in a mod's client pk3 for iortcwOSP.
 
-The iortcwOSP client loads a cgame or ui library from a pk3 only when the pk3's
-checksum is on its list of known paks (files.c binpak_checksums) or when the
-pk3 holds a valid signature for that library, made with the key whose public
-half the engine has built in (files.c iortcwosp_module_keys). This script makes
-the key and the signatures.
+The iortcwOSP client loads a cgame or ui library from a pk3 only when the
+library is one of a few known releases' own, by its SHA-512 (files.c
+iortcwosp_known_modules), or when the pk3 holds a valid signature for it,
+made with the key whose public half the engine has built in (files.c
+iortcwosp_module_keys). This script makes the key and the signatures.
 
     iortcwosp-sign.py keygen KEYFILE          make a new key (KEYFILE must not exist;
                                               it is written readable by you only)
@@ -44,7 +44,7 @@ SIG_FILE = 'iortcwosp.sig'
 SIG_HEADER = 'iortcwOSP signatures 1'
 KEY_HEADER = 'iortcwOSP signing key 1'
 MESSAGE_PREFIX = b'iortcwOSP module 1\0'
-# the most the engine reads (files.c IORTCWOSP_SIG_MAX_FILE, _MAX_MODULE)
+# the most the engine reads (files.c IORTCWOSP_SIG_MAX_FILE, IORTCWOSP_MAX_MODULE)
 SIG_MAX_FILE = 64 * 1024
 SIG_MAX_MODULE = 16 * 1024 * 1024
 

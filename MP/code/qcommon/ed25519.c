@@ -1,8 +1,9 @@
 /*
 ===========================================================================
-Ed25519 signature verification, for iortcwOSP's signed game modules (files.c).
+Ed25519 signature verification and SHA-512, for iortcwOSP's trusted game
+modules (files.c).
 
-Everything but Ed25519_Verify at the end is TweetNaCl 20140427
+Everything but Ed25519_Verify and Com_SHA512 at the end is TweetNaCl 20140427
 (https://tweetnacl.cr.yp.to/, public domain, by Daniel J. Bernstein, Wesley
 Janssen, Tanja Lange, Peter Schwabe, Matthew Dempsky and Sjaak Smetsers):
 only the functions crypto_sign_open needs, unchanged except that they are
@@ -486,4 +487,15 @@ qboolean Ed25519_Verify( const byte *sig, const byte *msg, int len, const byte *
 	free( sm );
 	free( m );
 	return ret == 0 ? qtrue : qfalse;
+}
+
+/*
+==================
+Com_SHA512
+
+Puts the SHA-512 hash (64 bytes) of the len bytes at data in out.
+==================
+*/
+void Com_SHA512( byte *out, const byte *data, int len ) {
+	crypto_hash( out, data, len < 0 ? 0 : (u64)len );
 }

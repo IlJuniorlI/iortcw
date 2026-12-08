@@ -50,10 +50,10 @@ own, so it can sit next to RtCW or iortcw without sharing theirs:
     Windows   Documents\iortcwOSP
 
 It starts in OSP (fs_game osp). On a server that runs no mod it plays
-RtCW's own game, and on one that runs another mod it plays that mod when
-its client modules are trusted (3.: signed for iortcwOSP, or a pk3 iortcw
-already knows; otherwise it can't join). It comes back to OSP after it
-disconnects.
+RtCW's own game, on one that runs OSP 0.9 or 0.9.1 it plays that OSP, and
+on one that runs another mod it plays that mod when its client modules are
+signed for iortcwOSP (3.; otherwise it can't join). It comes back to OSP
+after it disconnects.
 
 Linux: iortcwOSP is 32-bit (OSP's modules are), so a 64-bit system needs
 the 32-bit libraries. On Debian or Ubuntu, for example:
@@ -77,12 +77,13 @@ with snaps 40, cl_maxpackets 125 and rate 90000).
 
 OSP's client modules (cgame and ui) come in OSP's client pk3, from this
 zip or from a server's downloads. iortcwOSP loads them only when the pk3
-holds a valid iortcwOSP signature for them (or when it is one of the pk3
-files iortcw already knows), so a pk3 that was changed, or a game module
-from anyone else, is not run. They are checked each time they are loaded,
-and taken from their pk3: a cgame or ui file lying loose in a game folder
-is not loaded. Joining a server whose cgame isn't trusted then fails, and
-the game says why, for example:
+holds a valid iortcwOSP signature for them, or when they are exactly those
+of a release it knows (RtCW 1.41's mp_bin.pk3, OSP 0.9's osp-bin07.pk3 and
+OSP 0.9.1's osp-bin08.pk3, checked by their SHA-512), so a pk3 that was
+changed, or a game module from anyone else, is not run. They are checked
+each time they are loaded, and taken from their pk3: a cgame or ui file
+lying loose in a game folder is not loaded. Joining a server whose cgame
+isn't trusted then fails, and the game says why, for example:
     "cgame_mp_x86.dll in osp/osp-bin09.pk3 has an iortcwOSP signature that
     doesn't match it (it was changed after it was signed, or signed with
     another key), so iortcwOSP does not run it: this server can't be

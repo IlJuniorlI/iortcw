@@ -205,24 +205,88 @@ static const unsigned int mppak_checksums[] = {
 };
 
 #ifndef DEDICATED
-static const unsigned int binpak_checksums[] = {
-	4022537001u,	// mp_bin.pk3 (1.4/1.41)
-	2925068652u,	// mp_bin0.pk3 (1.51c)
-	3375536862u,	// Degeneration (1.11)
-	2977960779u,	// Omni-Bot (0.81/0.82)
-	618492725u,	// Omnit-Bot (0.85)
-	2205235539u,	// OSP (0.83)
-	718455065u,	// OSP (0.9)
-	220076119u,	// Wild West (1.613)
-	2849242342u	// Wolftactics (1.0/1.01)
+// iortcwOSP: a pk3's cgame or ui (a .so or .dll at its top level) is run only
+// when it is one of these releases' own, by its SHA-512, or the pk3 holds
+// iortcwosp.sig with a signature for it by one of the keys below. iortcw's
+// list of known paks' checksums is not used: a pak's checksum is taken from
+// the CRCs its zip directory lists, which whoever makes the zip writes, so a
+// pak can show a known pak's checksum and hold other files. See
+// FS_CL_ExtractTrustedFromPakFile.
+static const struct {
+	const char *release;
+	const char *name;
+	byte sha512[64];
+} iortcwosp_known_modules[] = {
+	// RtCW 1.41's mp_bin.pk3: the game of a server that runs no mod, and the
+	// menus when OSP's ui isn't trusted
+	{ "RtCW 1.41", "cgame_mp_x86.dll", {
+		0x96, 0xc4, 0x54, 0xad, 0xe3, 0x27, 0xd6, 0x69, 0xaa, 0x47, 0xfb, 0xdb, 0x86, 0xd4, 0x25, 0x1e,
+		0xe3, 0xae, 0x2b, 0x1f, 0x27, 0xcc, 0xa9, 0xff, 0xc1, 0xe0, 0x88, 0xcc, 0x24, 0x6e, 0xdd, 0x92,
+		0x09, 0xc3, 0xa0, 0xfd, 0x85, 0x8b, 0xb6, 0x11, 0xf9, 0x5b, 0x42, 0x8a, 0x68, 0x9d, 0x2f, 0x83,
+		0x05, 0x08, 0xd4, 0xa9, 0x86, 0x45, 0xa5, 0xad, 0x69, 0x50, 0x0b, 0xd8, 0x85, 0x0e, 0x1b, 0x89 } },
+	{ "RtCW 1.41", "ui_mp_x86.dll", {
+		0x74, 0x02, 0xce, 0xe7, 0x72, 0x9b, 0x7f, 0x13, 0xd9, 0xf1, 0x69, 0x00, 0x3f, 0x53, 0xbb, 0x54,
+		0x31, 0xd4, 0xc8, 0x8b, 0x7f, 0x49, 0x24, 0x94, 0x77, 0xbb, 0xc7, 0xe2, 0xae, 0x15, 0xbd, 0x06,
+		0x75, 0xc8, 0xd6, 0x66, 0xcd, 0x4c, 0x81, 0x04, 0x66, 0x30, 0x1a, 0x88, 0xfe, 0x7c, 0xca, 0x5a,
+		0x39, 0x55, 0xfc, 0xf8, 0x96, 0x3d, 0xfb, 0x3b, 0xad, 0xd1, 0xbf, 0x81, 0xca, 0x05, 0xcb, 0x5c } },
+	{ "RtCW 1.41", "cgame.mp.i386.so", {
+		0x65, 0xbb, 0xc1, 0x27, 0x02, 0x76, 0x4b, 0x50, 0x91, 0x14, 0x2c, 0x49, 0x82, 0x91, 0xd9, 0x0c,
+		0x98, 0x46, 0x39, 0x03, 0x18, 0xf1, 0xee, 0x4e, 0x8b, 0x0f, 0x73, 0x1d, 0xa9, 0x47, 0x74, 0x67,
+		0xd8, 0xed, 0xa9, 0xc1, 0xf0, 0x36, 0xae, 0x1a, 0xa9, 0x04, 0x90, 0x42, 0xd5, 0x3f, 0x51, 0xca,
+		0x5c, 0x3c, 0x6a, 0x74, 0xe8, 0xa8, 0xba, 0xdd, 0xef, 0x39, 0x34, 0x4b, 0xc7, 0xa0, 0x9e, 0xca } },
+	{ "RtCW 1.41", "ui.mp.i386.so", {
+		0xf3, 0xcf, 0x3b, 0xfc, 0x0e, 0x4d, 0x18, 0xe1, 0xf1, 0x08, 0xeb, 0xde, 0x0d, 0x46, 0x22, 0x84,
+		0x09, 0x96, 0x70, 0xa5, 0x21, 0xdd, 0xe9, 0xda, 0xbb, 0x6f, 0xb0, 0x90, 0x49, 0x7a, 0x8f, 0xe5,
+		0x6d, 0x2a, 0xb4, 0x4f, 0x7d, 0xf8, 0x7e, 0xe0, 0x28, 0x13, 0xc8, 0x77, 0xab, 0x3f, 0xe7, 0x62,
+		0x61, 0x51, 0xd1, 0x12, 0x86, 0xe7, 0x16, 0x04, 0x6e, 0x0b, 0xfb, 0x45, 0x25, 0xa8, 0xbf, 0xe2 } },
+	// OSP 0.9's osp-bin07.pk3
+	{ "OSP 0.9", "cgame_mp_x86.dll", {
+		0x35, 0x8d, 0xf5, 0xd1, 0x24, 0x00, 0x8f, 0xc1, 0x7a, 0x2b, 0x4d, 0x25, 0x59, 0xa9, 0xb4, 0x74,
+		0x05, 0x33, 0xe4, 0xa7, 0x70, 0x97, 0xd5, 0xfe, 0x61, 0x42, 0x70, 0x2f, 0xaf, 0x89, 0xdd, 0xc3,
+		0x46, 0x4f, 0x1d, 0x19, 0x52, 0x22, 0x0d, 0x88, 0xd2, 0xc2, 0x85, 0x0f, 0x8c, 0x74, 0xb3, 0x9c,
+		0xb0, 0x6a, 0x32, 0x7a, 0x43, 0x13, 0xf5, 0x4f, 0x3f, 0x9e, 0x4b, 0xbf, 0xe6, 0xaa, 0x5e, 0x58 } },
+	{ "OSP 0.9", "ui_mp_x86.dll", {
+		0xc8, 0xb0, 0x06, 0x1c, 0xb4, 0xa1, 0x6b, 0xe6, 0xe1, 0x8f, 0x39, 0x33, 0x58, 0xb6, 0xe2, 0xc2,
+		0xbb, 0xd1, 0xb4, 0xca, 0xf3, 0xa9, 0x1b, 0x64, 0x59, 0x40, 0xcd, 0x1a, 0x50, 0x9e, 0x38, 0x54,
+		0xb1, 0xef, 0xf4, 0x26, 0x66, 0x88, 0xda, 0x33, 0x0c, 0x3f, 0x47, 0xe6, 0xc6, 0x9a, 0xbc, 0x31,
+		0x15, 0xd8, 0x0d, 0x58, 0x50, 0x32, 0xb1, 0x8a, 0x3c, 0xa4, 0x91, 0xb2, 0xea, 0xcc, 0xa5, 0xf5 } },
+	{ "OSP 0.9", "cgame.mp.i386.so", {
+		0xa5, 0x15, 0x31, 0x81, 0xc8, 0x70, 0x58, 0x54, 0x1f, 0x8d, 0xd0, 0xbb, 0x8d, 0xaf, 0xff, 0x0e,
+		0xcd, 0x34, 0xf1, 0x7b, 0x18, 0x88, 0x1b, 0xfa, 0x1a, 0xec, 0x5b, 0x9c, 0xa1, 0xfe, 0xb4, 0x74,
+		0x0e, 0xb1, 0x01, 0xbd, 0xda, 0x0b, 0x89, 0x0f, 0xc6, 0x96, 0x07, 0xcb, 0x15, 0xcb, 0xa0, 0x10,
+		0x0a, 0x62, 0x44, 0xae, 0x12, 0xba, 0x43, 0xf7, 0xd6, 0x96, 0x7b, 0x29, 0x8d, 0x00, 0x8e, 0x15 } },
+	{ "OSP 0.9", "ui.mp.i386.so", {
+		0x9e, 0xc3, 0x00, 0x9c, 0x86, 0xa7, 0x03, 0x9e, 0x1c, 0xdb, 0x07, 0x27, 0x48, 0x51, 0xe2, 0x56,
+		0xdb, 0xc3, 0x97, 0x51, 0xe4, 0x50, 0xc2, 0x0f, 0x4d, 0x88, 0x23, 0xd0, 0x6b, 0x3c, 0xf1, 0x67,
+		0xce, 0x1b, 0xee, 0x2a, 0xf9, 0xff, 0x6a, 0x5a, 0x97, 0x0b, 0x8f, 0xa7, 0xf0, 0x32, 0x61, 0x25,
+		0xe3, 0x95, 0x14, 0x4b, 0xb6, 0x07, 0x1b, 0x57, 0x5f, 0xa1, 0xd0, 0x6b, 0xa2, 0x2a, 0x2a, 0x99 } },
+	// OSP 0.9.1's osp-bin08.pk3
+	{ "OSP 0.9.1", "cgame_mp_x86.dll", {
+		0x2d, 0xeb, 0x74, 0x8f, 0xdb, 0x22, 0x1f, 0x46, 0x28, 0x2a, 0xf8, 0x66, 0x9d, 0x4b, 0x14, 0xfc,
+		0xf5, 0x01, 0xdc, 0x88, 0x67, 0xbf, 0x98, 0x38, 0x64, 0xa9, 0xd6, 0x0c, 0xd7, 0xd3, 0xaa, 0xf3,
+		0xec, 0x84, 0xf1, 0x12, 0x88, 0x67, 0x5a, 0xfd, 0x45, 0x8c, 0x4f, 0xde, 0x6f, 0x80, 0xc0, 0x96,
+		0xec, 0x85, 0x62, 0xb7, 0x83, 0x36, 0xe7, 0x6c, 0xdb, 0xe8, 0x44, 0x1c, 0x7f, 0xcf, 0xb9, 0xd0 } },
+	{ "OSP 0.9.1", "ui_mp_x86.dll", {
+		0xe6, 0x4c, 0xc7, 0x8e, 0xae, 0xf8, 0x15, 0x5a, 0x48, 0xe7, 0xcc, 0x9d, 0x09, 0xfb, 0x0b, 0x01,
+		0xd5, 0x84, 0xf3, 0x7e, 0xfa, 0xeb, 0x93, 0x4e, 0xda, 0x1b, 0x41, 0x61, 0xda, 0x0f, 0x39, 0x71,
+		0xcd, 0xd6, 0xe4, 0x88, 0x27, 0x9c, 0xaf, 0xd4, 0xda, 0xb0, 0x95, 0x16, 0x68, 0x02, 0xca, 0xc9,
+		0xe7, 0xcb, 0xfa, 0xe9, 0x61, 0x1c, 0xc3, 0x52, 0x37, 0xc9, 0xd8, 0xac, 0x46, 0x07, 0x39, 0xea } },
+	{ "OSP 0.9.1", "cgame.mp.i386.so", {
+		0x23, 0x90, 0xf0, 0xf2, 0xc0, 0x1f, 0xb3, 0x97, 0x19, 0xfd, 0x0a, 0x80, 0x93, 0xfc, 0xa2, 0x8f,
+		0x05, 0xb7, 0xfc, 0x95, 0x97, 0x87, 0xc3, 0x79, 0xeb, 0xb4, 0x21, 0x94, 0xca, 0x79, 0xbf, 0x4c,
+		0xb7, 0x0d, 0xa7, 0x9c, 0xda, 0xfd, 0x5d, 0xca, 0x2e, 0xc0, 0x2e, 0xaf, 0x31, 0xfe, 0x30, 0xbc,
+		0x8e, 0x7b, 0x35, 0x32, 0x9f, 0x93, 0x98, 0x1f, 0xe9, 0xc5, 0xe0, 0x73, 0xc7, 0x7c, 0x3e, 0x16 } },
+	{ "OSP 0.9.1", "ui.mp.i386.so", {
+		0xa1, 0x42, 0xad, 0x90, 0x79, 0x49, 0xb6, 0xf6, 0x9c, 0x2d, 0xdf, 0xc1, 0xab, 0xd8, 0xbe, 0x66,
+		0x12, 0x18, 0x14, 0xee, 0xe9, 0xfe, 0xbd, 0xe2, 0xe8, 0xf5, 0x64, 0x17, 0x18, 0x11, 0x93, 0xef,
+		0xa4, 0xb0, 0xde, 0x3c, 0xce, 0xe7, 0xf9, 0xfd, 0xc9, 0xab, 0xf8, 0x82, 0xd9, 0xab, 0xdc, 0xb7,
+		0xfc, 0x87, 0x83, 0x49, 0x6b, 0xbc, 0x48, 0xab, 0x3c, 0x2a, 0x67, 0xca, 0x39, 0x28, 0xf0, 0xcf } }
 };
 
-// iortcwOSP: a pk3 whose checksum is on no list above still gives its cgame or
-// ui (a .so or .dll at its top level) when it holds iortcwosp.sig with a
-// signature for that file by one of these Ed25519 public keys. OSP's
-// releases are signed this way, so a new one needs no new engine. The
-// private keys are kept outside the source tree; misc/osp/iortcwosp-sign.py
-// makes keys and signs pk3s. See FS_CL_ExtractSignedFromPakFile.
+// The Ed25519 public keys of iortcwOSP's module signatures. OSP's releases
+// are signed this way, so a new one needs no new engine. The private keys
+// are kept outside the source tree; misc/osp/iortcwosp-sign.py makes keys
+// and signs pk3s.
 static const byte iortcwosp_module_keys[][32] = {
 	// iortcwOSP signing key 1, made 2026-12-07
 	{ 0x0b, 0x53, 0xc6, 0x52, 0xb4, 0x7e, 0x96, 0x65, 0xb0, 0xa7, 0xee, 0xeb, 0x09, 0xaf, 0x25, 0x71,
@@ -1544,7 +1608,7 @@ Return the searchpath in "startSearch".
 */
 
 #if !defined( DEDICATED ) && !defined( STANDALONE )
-static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char *fullpath, const char *filename );
+static qboolean FS_CL_ExtractTrustedFromPakFile( searchpath_t *search, const char *fullpath, const char *filename );
 #endif
 
 // iortcwOSP: why the last module search turned a module down ("" when none)
@@ -1554,7 +1618,7 @@ static char fs_moduleRefusal[MAX_STRING_CHARS];
 =================
 FS_LooseDllAllowed
 
-iortcwOSP: a cgame or ui comes from a pak only (on the checksum list, or
+iortcwOSP: a cgame or ui comes from a pak only (a known release's, or
 signed), checked and extracted again every time it is loaded: never a dll
 found loose in a game folder, which may be one an earlier OSP extracted
 there (an OSP update would then not take effect at the menus, or on a
@@ -1583,7 +1647,7 @@ static const char *FS_SearchGameName( const searchpath_t *search ) {
 =================
 FS_RefuseUnloadedDll
 
-iortcwOSP: a cgame dll that FS_FindVM took from a pak (on the checksum list,
+iortcwOSP: a cgame dll that FS_FindVM took from a pak (a known release's,
 or signed) and that the system then could not load is, like a cgame that
 isn't trusted, not swapped for another folder's (main's stock one, which
 can't play the server's game). qtrue, with FS_ModuleRefusal saying why,
@@ -1691,47 +1755,23 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 			{
 				netpath = FS_BuildOSPath(fs_homepath->string, pack->pakGamename, dllName);
 #ifndef STANDALONE
-				int index;
-				qboolean known = qfalse;
-				qboolean whitelisted = qfalse;
-			
-				// Check whether this pak's checksum is on the whitelist
-				for(index = 0; index < ARRAY_LEN(binpak_checksums); index++)
-				{
-					if(pack->checksum == binpak_checksums[index])
-					{
-						known = qtrue;
-						whitelisted = FS_CL_ExtractFromPakFile(search, netpath, dllName, NULL);
-					}
-				}
+				qboolean trusted = qfalse;
 
-				// iortcwOSP: a dll the list didn't give (a pak not on it, or
-				// a known pak's that couldn't be extracted) is looked at only
-				// in a pak the server lists when it is pure, as the extraction
-				// above is (FS_ReadFileDir checks that; FS_FOpenFileReadDir
-				// without a handle doesn't)
-				if (!whitelisted && FS_PakIsPure(pack)
+				// iortcwOSP: a pak's dll is looked at only in a pak the
+				// server lists when it is pure (FS_PakIsPure: FS_ReadFileDir
+				// checks that, FS_FOpenFileReadDir without a handle doesn't),
+				// and extracted only when it is trusted
+				if (FS_PakIsPure(pack)
 						&& FS_FOpenFileReadDir(dllName, search, NULL, qfalse, unpure) > 0)
 				{
-					if (known)
-					{
-						// a known pak has no signature to look for
-						Com_sprintf(fs_moduleRefusal, sizeof(fs_moduleRefusal),
-							"%s in %s/%s.pk3 cannot be extracted to %s", dllName,
-							pack->pakGamename, pack->pakBasename, netpath);
-					}
-					else
-					{
-						// a pak on no list may hold a signature for it
-						whitelisted = FS_CL_ExtractSignedFromPakFile(search, netpath, dllName);
-					}
+					trusted = FS_CL_ExtractTrustedFromPakFile(search, netpath, dllName);
 
 					// and a cgame that isn't trusted, or can't be extracted,
 					// is not swapped for another folder's (main's stock one,
 					// which can't play the server's game): the client is
 					// turned away, and says why. A ui is: the menus must
 					// show why.
-					if (!whitelisted && !Q_stricmp(name, "cgame"))
+					if (!trusted && !Q_stricmp(name, "cgame"))
 					{
 						// A pure server's paks are the server's choice, and
 						// the first is the one; with none (sv_pure 0, a
@@ -1750,8 +1790,7 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 					}
 				}
 
-				if (FS_FOpenFileReadDir(dllName, search, NULL, qfalse, unpure) > 0
-						&& whitelisted)
+				if (trusted)
 #else
 				if (FS_FOpenFileReadDir(dllName, search, NULL, qfalse, unpure) > 0
 						&& FS_CL_ExtractFromPakFile(search, netpath, dllName, NULL))
@@ -1901,8 +1940,8 @@ qboolean FS_CL_ExtractFromPakFile( void *searchpath, const char *fullpath, const
 // what is signed: this, a 0 byte, the module's name, a 0 byte, its contents
 #define IORTCWOSP_SIG_PREFIX	"iortcwOSP module 1"
 // no game module comes near this (OSP's are under 2 MB); it stops a bad pak
-// from making the client read a huge file to find its signature is wrong
-#define IORTCWOSP_SIG_MAX_MODULE	( 16 * 1024 * 1024 )
+// from making the client read a huge file to find it isn't trusted
+#define IORTCWOSP_MAX_MODULE	( 16 * 1024 * 1024 )
 // a signature file holds a line for each module (two lines for OSP); this is
 // far above that, and stops a bad pak from making the client read a huge one
 #define IORTCWOSP_SIG_MAX_FILE	( 64 * 1024 )
@@ -1983,29 +2022,48 @@ static qboolean FS_CL_FindModuleSignature( const char *text, const char *filenam
 
 /*
 ==================
-FS_CL_ExtractSignedFromPakFile
+FS_CL_KnownModuleRelease
 
-iortcwOSP: FS_CL_ExtractFromPakFile for a pak on no checksum list. Extracts
-filename, a cgame or ui dll at the pak's top level, to fullpath only when
-the pak's iortcwosp.sig holds a signature for it by one of
-iortcwosp_module_keys; the bytes checked are the bytes written.
+iortcwOSP: the release (of iortcwosp_known_modules) whose module filename
+the len bytes at data are, or NULL.
 ==================
 */
-static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char *fullpath, const char *filename ) {
+static const char *FS_CL_KnownModuleRelease( const char *filename, const byte *data, int len ) {
+	byte hash[64];
+	int i;
+
+	Com_SHA512( hash, data, len );
+	for ( i = 0; i < ARRAY_LEN( iortcwosp_known_modules ); i++ ) {
+		if ( !Q_stricmp( filename, iortcwosp_known_modules[i].name )
+				&& !memcmp( hash, iortcwosp_known_modules[i].sha512, sizeof( hash ) ) ) {
+			return iortcwosp_known_modules[i].release;
+		}
+	}
+	return NULL;
+}
+
+/*
+==================
+FS_CL_IsSignedModule
+
+iortcwOSP: qtrue when the pak's iortcwosp.sig holds a signature for the
+module filename, the len bytes at data, by one of iortcwosp_module_keys.
+Otherwise adds why to fs_moduleRefusal (and mostly says it in the console).
+==================
+*/
+static qboolean FS_CL_IsSignedModule( searchpath_t *search, const char *filename, const byte *data, int len ) {
 	char *text;
 	char name[MAX_QPATH];
 	byte sig[64];
-	byte *data, *msg;
-	int dataLength, msgLength, prefixLength, nameLength, i, written;
+	byte *msg;
+	int msgLength, prefixLength, nameLength, i;
 	long textLength;
 	qboolean good;
 
-	Com_sprintf( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "%s in %s/%s.pk3 ", filename,
-		search->pack->pakGamename, search->pack->pakBasename );
 	textLength = FS_ReadFileDir( IORTCWOSP_SIG_FILE, search, qfalse, NULL );
 	if ( textLength == -1 ) {
-		Com_Printf( "%s in %s: the pak is not known and has no %s, so it is not loaded\n",
-			filename, search->pack->pakFilename, IORTCWOSP_SIG_FILE );
+		Com_Printf( "%s in %s: it is from no release iortcwOSP knows and the pak has no %s, so it "
+			"is not loaded\n", filename, search->pack->pakFilename, IORTCWOSP_SIG_FILE );
 		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "is not signed for iortcwOSP (the pak has no "
 			IORTCWOSP_SIG_FILE "), so iortcwOSP does not run it" );
 		return qfalse;
@@ -2032,29 +2090,17 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 		return qfalse;
 	}
 
-	dataLength = FS_ReadFileDir( filename, search, qfalse, NULL );
-	if ( dataLength < 0 || dataLength > IORTCWOSP_SIG_MAX_MODULE ) {
-		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "cannot be read, or is too large" );
-		return qfalse;
-	}
-	dataLength = FS_ReadFileDir( filename, search, qfalse, (void **)&data );
-	if ( dataLength < 0 ) {
-		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "cannot be read" );
-		return qfalse;
-	}
-
 	prefixLength = strlen( IORTCWOSP_SIG_PREFIX ) + 1;
 	nameLength = strlen( name ) + 1;
-	msgLength = prefixLength + nameLength + dataLength;
+	msgLength = prefixLength + nameLength + len;
 	msg = malloc( msgLength );
 	if ( !msg ) {
-		FS_FreeFile( data );
 		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "cannot be checked (out of memory)" );
 		return qfalse;
 	}
 	Com_Memcpy( msg, IORTCWOSP_SIG_PREFIX, prefixLength );
 	Com_Memcpy( msg + prefixLength, name, nameLength );
-	Com_Memcpy( msg + prefixLength + nameLength, data, dataLength );
+	Com_Memcpy( msg + prefixLength + nameLength, data, len );
 
 	good = qfalse;
 	for ( i = 0; i < ARRAY_LEN( iortcwosp_module_keys ) && !good; i++ ) {
@@ -2065,7 +2111,6 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 	if ( !good ) {
 		Com_Printf( S_COLOR_YELLOW "%s in %s: its signature doesn't match it, so it is not loaded\n",
 			filename, search->pack->pakFilename );
-		FS_FreeFile( data );
 		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "has an iortcwOSP signature that doesn't "
 			"match it (it was changed after it was signed, or signed with another key), so iortcwOSP "
 			"does not run it" );
@@ -2073,6 +2118,46 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 	}
 
 	Com_Printf( "%s in %s is signed for iortcwOSP\n", filename, search->pack->pakFilename );
+	return qtrue;
+}
+
+/*
+==================
+FS_CL_ExtractTrustedFromPakFile
+
+iortcwOSP: FS_CL_ExtractFromPakFile for a trusted module only. Extracts
+filename, a cgame or ui dll at the pak's top level, to fullpath only when it
+is from a release iortcwOSP knows (FS_CL_KnownModuleRelease) or signed for
+iortcwOSP (FS_CL_IsSignedModule); the bytes checked are the bytes written.
+Otherwise fs_moduleRefusal says why.
+==================
+*/
+static qboolean FS_CL_ExtractTrustedFromPakFile( searchpath_t *search, const char *fullpath, const char *filename ) {
+	byte *data;
+	int dataLength, written;
+	const char *release;
+
+	Com_sprintf( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "%s in %s/%s.pk3 ", filename,
+		search->pack->pakGamename, search->pack->pakBasename );
+	dataLength = FS_ReadFileDir( filename, search, qfalse, NULL );
+	if ( dataLength < 0 || dataLength > IORTCWOSP_MAX_MODULE ) {
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "cannot be read, or is too large" );
+		return qfalse;
+	}
+	dataLength = FS_ReadFileDir( filename, search, qfalse, (void **)&data );
+	if ( dataLength < 0 ) {
+		Q_strcat( fs_moduleRefusal, sizeof( fs_moduleRefusal ), "cannot be read" );
+		return qfalse;
+	}
+
+	release = FS_CL_KnownModuleRelease( filename, data, dataLength );
+	if ( release ) {
+		Com_Printf( "%s in %s is %s's\n", filename, search->pack->pakFilename, release );
+	} else if ( !FS_CL_IsSignedModule( search, filename, data, dataLength ) ) {
+		FS_FreeFile( data );
+		return qfalse;
+	}
+
 	written = FS_CL_WriteExtracted( fullpath, data, dataLength );
 	FS_FreeFile( data );
 	if ( written < 0 ) {
