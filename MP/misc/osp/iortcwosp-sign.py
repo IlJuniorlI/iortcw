@@ -44,6 +44,9 @@ SIG_FILE = 'iortcwosp.sig'
 SIG_HEADER = 'iortcwOSP signatures 1'
 KEY_HEADER = 'iortcwOSP signing key 1'
 MESSAGE_PREFIX = b'iortcwOSP module 1\0'
+# the most the engine reads (files.c IORTCWOSP_SIG_MAX_FILE, _MAX_MODULE)
+SIG_MAX_FILE = 64 * 1024
+SIG_MAX_MODULE = 16 * 1024 * 1024
 
 # ---------------------------------------------------------------- Ed25519
 p = 2 ** 255 - 19
@@ -182,13 +185,56 @@ def read_key(path):
     return secret
 
 
-def module_names(z):
-    return sorted(i.filename for i in z.infolist()
-                  if '/' not in i.filename and i.filename.lower().endswith(('.so', '.dll')))
+def module_names(z, src):
+    names = sorted(i.filename for i in z.infolist()
+                   if '/' not in i.filename and i.filename.lower().endswith(('.so', '.dll')))
+    # the engine finds a file in a pk3 by its name in any case, and takes the
+    # last entry of that name: two such entries can't both be what it loads
+    seen = set()
+    for name in names + [i.filename for i in z.infolist() if i.filename.lower() == SIG_FILE]:
+        if name.lower() in seen:
+            die('%s holds %s more than once (names are compared in any case)' % (src, name))
+        seen.add(name.lower())
+    return names
+
+
+def sig_header_ok(text):
+    """Whether iortcwosp.sig's TEXT (bytes) starts as the engine wants."""
+    header = SIG_HEADER.encode('ascii')
+    return text.startswith(header) and text[len(header):len(header) + 1] in (b'\n', b'\r')
+
+
+def find_signature(text, name):
+    """The signature the engine takes for module NAME from iortcwosp.sig's
+    TEXT (bytes), and the name (bytes) it is signed under, as files.c
+    FS_CL_FindModuleSignature reads them; None when it finds none."""
+    text = text.split(b'\0', 1)[0]
+    if not sig_header_ok(text):
+        return None
+    name = name.encode('utf-8').lower()
+    hexdigits = b'0123456789abcdefABCDEF'
+    for line in text.split(b'\n')[1:]:
+        line = line.lstrip(b' \t')
+        end = 0
+        while end < len(line) and line[end:end + 1] not in b' \t\r':
+            end += 1
+        word = line[:end]
+        # (bytes.lower() is ASCII only, as the engine's Q_stricmp)
+        if not word or len(word) >= 64 or word.lower() != name:
+            continue
+        rest = line[end:].lstrip(b' \t')
+        sig = rest[:128]
+        if len(sig) < 128 or any(c not in hexdigits for c in sig) \
+                or rest[128:129] not in (b'', b' ', b'\t', b'\r'):
+            continue
+        return word, bytes.fromhex(sig.decode('ascii'))
+    return None
 
 
 def message(name, data):
-    return MESSAGE_PREFIX + name.encode('utf-8') + b'\0' + data
+    if isinstance(name, str):
+        name = name.encode('utf-8')
+    return MESSAGE_PREFIX + name + b'\0' + data
 
 
 def c_initializer(pk):
@@ -218,9 +264,14 @@ def cmd_sign(keyfile, src, dst):
     if os.path.abspath(src) == os.path.abspath(dst):
         die('write the signed pk3 to another file')
     with zipfile.ZipFile(src) as zin:
-        names = module_names(zin)
+        names = module_names(zin, src)
         if not names:
             die('%s has no .so or .dll at its top level' % src)
+        for name in names:
+            if any(ord(c) <= 32 or ord(c) > 126 for c in name) or len(name) >= 64:
+                die('%s: a module name must be printable ASCII, under 64 characters, with no spaces' % name)
+            if zin.getinfo(name).file_size > SIG_MAX_MODULE:
+                die('%s: larger than the engine checks (%d bytes)' % (name, SIG_MAX_MODULE))
         lines = [SIG_HEADER]
         newest = (1980, 1, 1, 0, 0, 0)
         for name in names:
@@ -228,16 +279,23 @@ def cmd_sign(keyfile, src, dst):
             lines.append('%s %s' % (name, sign(secret, message(name, data)).hex()))
             newest = max(newest, zin.getinfo(name).date_time)
         tmp = dst + '.tmp'
-        with zipfile.ZipFile(tmp, 'w') as zout:
-            for info in zin.infolist():
-                if info.filename.lower() == SIG_FILE:
-                    continue
-                zout.writestr(info, zin.read(info.filename), compress_type=info.compress_type)
-            sig = zipfile.ZipInfo(SIG_FILE, newest)
-            sig.compress_type = zipfile.ZIP_DEFLATED
-            sig.external_attr = 0o644 << 16
-            zout.writestr(sig, ('\n'.join(lines) + '\n').encode('ascii'))
-    os.replace(tmp, dst)
+        try:
+            with zipfile.ZipFile(tmp, 'w') as zout:
+                for info in zin.infolist():
+                    if info.filename.lower() == SIG_FILE:
+                        continue
+                    # each entry's own bytes (read by name, two entries of
+                    # one name would both get the last one's)
+                    zout.writestr(info, zin.read(info), compress_type=info.compress_type)
+                sig = zipfile.ZipInfo(SIG_FILE, newest)
+                sig.compress_type = zipfile.ZIP_DEFLATED
+                sig.external_attr = 0o644 << 16
+                zout.writestr(sig, ('\n'.join(lines) + '\n').encode('ascii'))
+            os.replace(tmp, dst)
+        except BaseException:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            raise
     for name in names:
         print('signed %s' % name)
 
@@ -254,26 +312,25 @@ def cmd_verify(key, src):
             die('%s is neither a key file nor a public key in hex' % key)
     bad = 0
     with zipfile.ZipFile(src) as z:
-        sigs = {}
-        try:
-            text = z.read(SIG_FILE).decode('ascii').split('\n')
-        except KeyError:
+        names = module_names(z, src)
+        sigfile = [i for i in z.infolist() if i.filename.lower() == SIG_FILE]
+        if not sigfile:
             die('%s has no %s' % (src, SIG_FILE))
-        if not text or text[0].strip() != SIG_HEADER:
+        if sigfile[0].file_size > SIG_MAX_FILE:
+            die('%s in %s is larger than the engine reads (%d bytes)' % (SIG_FILE, src, SIG_MAX_FILE))
+        text = z.read(sigfile[0])
+        if not sig_header_ok(text):
             die('%s in %s is not an iortcwOSP signature file' % (SIG_FILE, src))
-        for line in text[1:]:
-            f = line.split()
-            if len(f) == 2:
-                sigs[f[0]] = f[1]
-        for name in module_names(z):
-            s = sigs.get(name)
-            ok = False
-            if s:
-                try:
-                    ok = verify(pk, message(name, z.read(name)), bytes.fromhex(s))
-                except ValueError:
-                    ok = False
-            print('%s %s' % ('good' if ok else ('BAD ' if s else 'UNSIGNED'), name))
+        # read as the engine reads it: the first good line for a module,
+        # its name in any case, the message signed under the line's name
+        for name in names:
+            if z.getinfo(name).file_size > SIG_MAX_MODULE:
+                print('TOO BIG %s (the engine checks %d bytes at most)' % (name, SIG_MAX_MODULE))
+                bad += 1
+                continue
+            found = find_signature(text, name)
+            ok = bool(found) and verify(pk, message(found[0], z.read(name)), found[1])
+            print('%s %s' % ('good' if ok else ('BAD ' if found else 'UNSIGNED'), name))
             bad += not ok
     sys.exit(1 if bad else 0)
 
