@@ -76,8 +76,10 @@ OSP's client modules (cgame and ui) come in OSP's client pk3, from this
 zip or from a server's downloads. iortcwOSP loads them only when the pk3
 holds a valid iortcwOSP signature for them (or when it is one of the pk3
 files iortcw already knows), so a pk3 that was changed, or a game module
-from anyone else, is not run. Joining a server whose cgame isn't trusted
-then fails, and the game says why, for example:
+from anyone else, is not run. They are checked each time they are loaded,
+and taken from their pk3: a cgame or ui file lying loose in a game folder
+is not loaded. Joining a server whose cgame isn't trusted then fails, and
+the game says why, for example:
     "cgame_mp_x86.dll in osp/osp-bin09.pk3 has a wrong iortcwOSP signature
     (it was changed after it was signed), so iortcwOSP does not run it:
     this server can't be joined"

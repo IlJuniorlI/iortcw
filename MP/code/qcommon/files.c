@@ -1550,6 +1550,26 @@ static qboolean FS_CL_ExtractSignedFromPakFile( searchpath_t *search, const char
 // iortcwOSP: why the last module search turned a module down ("" when none)
 static char fs_moduleRefusal[MAX_STRING_CHARS];
 
+/*
+=================
+FS_LooseDllAllowed
+
+iortcwOSP: a cgame or ui comes from a pak only (on the checksum list, or
+signed), checked and extracted again every time it is loaded: never a dll
+found loose in a game folder, which may be one an earlier OSP extracted
+there (an OSP update would then not take effect at the menus, or on a
+server that isn't pure), or one something else put there, which no one
+checked. A qagame, the server's own, may be loose, as OSP ships it.
+=================
+*/
+static qboolean FS_LooseDllAllowed( const char *name ) {
+#ifndef STANDALONE
+	return !Q_stricmp( name, "qagame" );
+#else
+	return qtrue;
+#endif
+}
+
 const char *FS_ModuleRefusal( void ) {
 	return fs_moduleRefusal;
 }
@@ -1593,7 +1613,7 @@ int FS_FindVM(void **startSearch, char *found, int foundlen, const char *name, q
 				return VMI_COMPILED;
 			}
 
-			if(dir->allowUnzippedDLLs && FS_FileInPathExists(netpath))
+			if(dir->allowUnzippedDLLs && FS_LooseDllAllowed(name) && FS_FileInPathExists(netpath))
 			{
 				Q_strncpyz(found, netpath, foundlen);
 				*startSearch = search;
