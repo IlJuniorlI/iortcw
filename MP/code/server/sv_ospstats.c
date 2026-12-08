@@ -1597,7 +1597,10 @@ static void OS_OnGameInfo( osTracker_t *tr, int64_t secs, const char *rest ) {
 	int i;
 
 	if ( !tr->starting ) {
-		// its InitGame was not seen (stats turned on during the map)
+		// its InitGame was not read: the server reads the log from when
+		// the game opens it, before InitGame is written, so only when that
+		// line was too long to read (in ospstats.py and ospstats_replay,
+		// which read a log file, also when the log was cut between the two)
 		OS_Say( tr, "GameInfo without its InitGame; round not tracked" );
 		return;
 	}
@@ -1891,8 +1894,7 @@ static void OS_OnKill( osTracker_t *tr, int64_t secs, const char *rest ) {
 		return;
 	}
 	ks = tr->slots[a];
-	killer = OS_Player( r, ks );
-	victim = OS_Player( r, vs );	// (the players array may have moved)
+	killer = OS_Player( r, ks );	// (may move the players array: victim is not used after this)
 	if ( ks->team == vs->team ) {
 		killer->c[OS_TEAMKILLS]++;
 		OS_AddEvent( r, secs, "teamkill", ks, vs, modname );
